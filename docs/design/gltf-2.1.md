@@ -1,5 +1,7 @@
 # glTF 2.1 support (phase P0)
 
+Upstream issue drafts: [gltf-2.1-upstream-feedback.md](gltf-2.1-upstream-feedback.md).
+
 ## Spec pin
 
 KhronosGroup/glTF, branch `draft-2.1`, commit
