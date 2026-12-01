@@ -37,6 +37,9 @@ jobs:
       - run: pnpm conf:roundtrip-lua
       - run: pnpm conf:roundtrip-py
       - run: pnpm conf:roundtrip-cs
+      # glTF 2.1 interactivity suite; godot is not installed on CI (see below),
+      # so the two GDScript runners are reported SKIPPED there.
+      - run: pnpm conf:gltf21 --allow-missing
       # conf:gd (compiled GDScript, pre-existing) and conf:roundtrip-gd (this
       # task's new GDScript round-trip gate) are intentionally NOT run here.
       # conf:gd genuinely needs a real `godot --headless` binary on PATH
