@@ -6,10 +6,12 @@
 import fs from "node:fs";
 import path from "node:path";
 
-export const DEFAULT_ROOT = path.resolve(
-  import.meta.dirname,
-  "../../../external/glTF-Test-Assets-Interactivity/Tests/Interactivity"
-);
+// `GLTFI_CONFORMANCE_ROOT` points every runner at another corpus laid out like
+// the Khronos one (test-index.json, mathtests-index.json, <name>/glTF-Binary,
+// <name>/test-Json); `pnpm conf:gltf21` uses it for conformance/gltf21.
+export const DEFAULT_ROOT = process.env.GLTFI_CONFORMANCE_ROOT
+  ? path.resolve(process.env.GLTFI_CONFORMANCE_ROOT)
+  : path.resolve(import.meta.dirname, "../../../external/glTF-Test-Assets-Interactivity/Tests/Interactivity");
 
 export type TestAsset = { name: string; glbPath: string; testPath: string };
 

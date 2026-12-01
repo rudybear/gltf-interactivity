@@ -1,0 +1,193 @@
+{
+  "glbFileName": "pointers_set.glb",
+  "name": "gltf21/pointers_set",
+  "tests": [
+    {
+      "name": "gltf21/pointers_set",
+      "description": "",
+      "entryPoints": [],
+      "subTests": [
+        {
+          "name": "set node visible",
+          "resultVarId": 1,
+          "successResultVarId": 1,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "set emissiveStrength",
+          "resultVarId": 3,
+          "successResultVarId": 3,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "set boundingVolume translation",
+          "resultVarId": 5,
+          "successResultVarId": 5,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "set boundingVolume rotation",
+          "resultVarId": 7,
+          "successResultVarId": 7,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "set boundingVolume scale",
+          "resultVarId": 9,
+          "successResultVarId": 9,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "set box size",
+          "resultVarId": 11,
+          "successResultVarId": 11,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "set sphere radius (property absent)",
+          "resultVarId": 13,
+          "successResultVarId": 13,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "set plane sizeX",
+          "resultVarId": 15,
+          "successResultVarId": 15,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "err: plane sizeZ absent",
+          "resultVarId": 17,
+          "successResultVarId": 17,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "err: no boundingVolume",
+          "resultVarId": 19,
+          "successResultVarId": 19,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "err: read-only shapes.length",
+          "resultVarId": 21,
+          "successResultVarId": 21,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "err: read-only node externalAsset ref",
+          "resultVarId": 23,
+          "successResultVarId": 23,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "err: type mismatch visible float",
+          "resultVarId": 25,
+          "successResultVarId": 25,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "err: shape type mismatch",
+          "resultVarId": 27,
+          "successResultVarId": 27,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "err: node out of range",
+          "resultVarId": 29,
+          "successResultVarId": 29,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "interpolate emissiveStrength",
+          "resultVarId": 30,
+          "successResultVarId": 30,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "interpolate boundingVolume scale",
+          "resultVarId": 31,
+          "successResultVarId": 31,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "interpolate boundingVolume rotation",
+          "resultVarId": 32,
+          "successResultVarId": 32,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "err: interpolate bool visible with float type",
+          "resultVarId": 33,
+          "successResultVarId": 33,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "err: interpolate read-only length",
+          "resultVarId": 34,
+          "successResultVarId": 34,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        }
+      ]
+    }
+  ]
+}

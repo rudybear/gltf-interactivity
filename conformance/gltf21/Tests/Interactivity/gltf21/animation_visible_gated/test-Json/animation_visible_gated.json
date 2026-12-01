@@ -1,0 +1,40 @@
+{
+  "glbFileName": "animation_visible_gated.glb",
+  "name": "gltf21/animation_visible_gated",
+  "tests": [
+    {
+      "name": "gltf21/animation_visible_gated",
+      "description": "",
+      "entryPoints": [],
+      "subTests": [
+        {
+          "name": "animation completes",
+          "resultVarId": 0,
+          "successResultVarId": 0,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "visible still true at 0.5s",
+          "resultVarId": 1,
+          "successResultVarId": 1,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "visible false at 1.2s",
+          "resultVarId": 2,
+          "successResultVarId": 2,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        }
+      ]
+    }
+  ]
+}

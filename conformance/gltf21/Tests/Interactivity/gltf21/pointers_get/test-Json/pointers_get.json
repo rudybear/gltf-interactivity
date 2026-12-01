@@ -1,0 +1,337 @@
+{
+  "glbFileName": "pointers_get.glb",
+  "name": "gltf21/pointers_get",
+  "tests": [
+    {
+      "name": "gltf21/pointers_get",
+      "description": "",
+      "entryPoints": [],
+      "subTests": [
+        {
+          "name": "asset/majorVersion",
+          "resultVarId": 0,
+          "successResultVarId": 0,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "asset/minorVersion is 1",
+          "resultVarId": 1,
+          "successResultVarId": 1,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "node visible default",
+          "resultVarId": 2,
+          "successResultVarId": 2,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "node visible false",
+          "resultVarId": 3,
+          "successResultVarId": 3,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "node visible out of range",
+          "resultVarId": 4,
+          "successResultVarId": 4,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "node visible read as int",
+          "resultVarId": 5,
+          "successResultVarId": 5,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "ext visible independent of core",
+          "resultVarId": 6,
+          "successResultVarId": 6,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "ext visible still readable",
+          "resultVarId": 7,
+          "successResultVarId": 7,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "emissiveStrength default",
+          "resultVarId": 8,
+          "successResultVarId": 8,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "emissiveStrength explicit",
+          "resultVarId": 9,
+          "successResultVarId": 9,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "emissiveStrength extension pointer",
+          "resultVarId": 10,
+          "successResultVarId": 10,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "boundingVolume translation",
+          "resultVarId": 11,
+          "successResultVarId": 11,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "boundingVolume translation default",
+          "resultVarId": 12,
+          "successResultVarId": 12,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "boundingVolume rotation default",
+          "resultVarId": 13,
+          "successResultVarId": 13,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "boundingVolume scale default",
+          "resultVarId": 14,
+          "successResultVarId": 14,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "boundingVolume absent",
+          "resultVarId": 15,
+          "successResultVarId": 15,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "boundingVolume rotation as float3",
+          "resultVarId": 16,
+          "successResultVarId": 16,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "box size",
+          "resultVarId": 17,
+          "successResultVarId": 17,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "sphere radius default",
+          "resultVarId": 18,
+          "successResultVarId": 18,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "capsule height",
+          "resultVarId": 19,
+          "successResultVarId": 19,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "capsule radiusTop default",
+          "resultVarId": 20,
+          "successResultVarId": 20,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "cylinder height default",
+          "resultVarId": 21,
+          "successResultVarId": 21,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "cylinder radiusBottom default",
+          "resultVarId": 22,
+          "successResultVarId": 22,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "plane sizeX",
+          "resultVarId": 23,
+          "successResultVarId": 23,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "plane sizeZ has no default",
+          "resultVarId": 24,
+          "successResultVarId": 24,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "shape type mismatch",
+          "resultVarId": 25,
+          "successResultVarId": 25,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "shapes.length",
+          "resultVarId": 26,
+          "successResultVarId": 26,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "files.length",
+          "resultVarId": 27,
+          "successResultVarId": 27,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "externalAssets.length",
+          "resultVarId": 28,
+          "successResultVarId": 28,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "length read as float",
+          "resultVarId": 29,
+          "successResultVarId": 29,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "node externalAsset -> file ref chain",
+          "resultVarId": 30,
+          "successResultVarId": 30,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "node without externalAsset is a null ref",
+          "resultVarId": 31,
+          "successResultVarId": 31,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "shape ref",
+          "resultVarId": 32,
+          "successResultVarId": 32,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "shape ref out of range",
+          "resultVarId": 33,
+          "successResultVarId": 33,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "file ref",
+          "resultVarId": 34,
+          "successResultVarId": 34,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "externalAsset ref",
+          "resultVarId": 35,
+          "successResultVarId": 35,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        }
+      ]
+    }
+  ]
+}

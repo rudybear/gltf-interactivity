@@ -1,0 +1,44 @@
+[
+  {
+    "name": "gltf21/pointers_get",
+    "variants": {
+      "glTF-Binary": "pointers_get.glb",
+      "test-Json": "pointers_get.json"
+    }
+  },
+  {
+    "name": "gltf21/pointers_set",
+    "variants": {
+      "glTF-Binary": "pointers_set.glb",
+      "test-Json": "pointers_set.json"
+    }
+  },
+  {
+    "name": "gltf21/gating_minversion_20",
+    "variants": {
+      "glTF-Binary": "gating_minversion_20.glb",
+      "test-Json": "gating_minversion_20.json"
+    }
+  },
+  {
+    "name": "gltf21/gating_version_21_without_minversion",
+    "variants": {
+      "glTF-Binary": "gating_version_21_without_minversion.glb",
+      "test-Json": "gating_version_21_without_minversion.json"
+    }
+  },
+  {
+    "name": "gltf21/animation_visible",
+    "variants": {
+      "glTF-Binary": "animation_visible.glb",
+      "test-Json": "animation_visible.json"
+    }
+  },
+  {
+    "name": "gltf21/animation_visible_gated",
+    "variants": {
+      "glTF-Binary": "animation_visible_gated.glb",
+      "test-Json": "animation_visible_gated.json"
+    }
+  }
+]
