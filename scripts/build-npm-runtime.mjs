@@ -26,6 +26,8 @@ import { repo, pk, read, die as die_, resetDir, copyTree } from "./npm-shared.mj
 
 const die = (msg) => die_(msg, "build-npm-runtime");
 
+const GLTF_MODULES = ["container", "version", "downlevel", "validate21"];
+
 async function buildJs(dist) {
   const common = {
     outdir: dist,
@@ -65,6 +67,27 @@ async function buildJs(dist) {
     plugins: [toMainEntry]
   });
 
+  // Browser-safe glTF 2.1 container/version/downlevel/validate21 API
+  // (the gltf package's modules WITHOUT its renderer-side index.ts), bundled
+  // with platform=browser so any node: import fails the build.
+  const gltfSrc = path.join(pk("gltf"), "src");
+  const gltf = await build({
+    ...common,
+    platform: "browser",
+    entryPoints: undefined,
+    stdin: {
+      contents: GLTF_MODULES.map((m) => `export * from ${JSON.stringify(path.join(gltfSrc, `${m}.ts`))};`).join("\n") + "\n",
+      resolveDir: repo,
+      sourcefile: "gltf.ts",
+      loader: "ts"
+    },
+    outfile: path.join(dist, "gltf.js"),
+    outdir: undefined
+  });
+  for (const [file, meta] of Object.entries(gltf.metafile.outputs)) {
+    if (meta.imports.length) die(`${file} has imports: ${meta.imports.map((i) => i.path).join(", ")}`);
+  }
+
   // index.js must be fully self-contained; node.js may import only node:fs
   // and ./index.js.
   for (const [file, meta] of Object.entries(main.metafile.outputs)) {
@@ -87,6 +110,15 @@ function buildTypes(dist) {
   const dts = (rel, isDir) => isDir || (rel.endsWith(".d.ts") && !rel.endsWith(".test.d.ts"));
   copyTree(path.join(pk("runtime"), "dist"), dist, dts);
   copyTree(path.join(pk("kernel"), "dist"), path.join(dist, "kernel"), dts);
+
+  // `@gltfi/runtime/gltf` types: the four gltf modules (they only import each other).
+  const gltfDist = path.join(dist, "gltf");
+  copyTree(path.join(pk("gltf"), "dist"), gltfDist, (rel, isDir) => isDir || GLTF_MODULES.some((m) => rel === `${m}.d.ts`));
+  fs.writeFileSync(path.join(dist, "gltf.d.ts"), GLTF_MODULES.map((m) => `export * from "./gltf/${m}.js";`).join("\n") + "\n");
+  for (const m of GLTF_MODULES) {
+    const f = path.join(gltfDist, `${m}.d.ts`);
+    if (/from\s+["'](?!\.\/)/.test(read(f))) die(`${m}.d.ts imports outside the gltf module set`);
+  }
 
   const rewrite = (file, kernelPrefix) => {
     const text = read(file);

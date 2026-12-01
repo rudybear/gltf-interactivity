@@ -1,6 +1,6 @@
 {
   "name": "@gltfi/runtime",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "Reference interpreter for glTF KHR_interactivity behavior graphs (browser-safe, zero dependencies).",
   "keywords": [
     "gltf",
@@ -29,6 +29,11 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./gltf": {
+      "types": "./dist/gltf.d.ts",
+      "import": "./dist/gltf.js",
+      "default": "./dist/gltf.js"
     },
     "./node": {
       "types": "./dist/node.d.ts",

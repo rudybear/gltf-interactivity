@@ -67,6 +67,22 @@ the same call. A node with both the core flag and `KHR_node_visibility` is visib
 are true (`effectiveNodeVisible` in `@gltfi/kernel`). The `asset/majorVersion|minorVersion`
 virtual pointers report 2.1 only for such assets, else 2.0.
 
+## glTF 2.1 container helpers: `@gltfi/runtime/gltf`
+
+Browser-safe, zero-dependency (no `node:` imports) glTF 2.1 helpers, bundled from the
+workspace's `@gltfi/gltf` modules: `parseContainer` / `writeContainer` (GLB v2 and v3, byte
+preserving), `getBufferBytes`, `getChunkBytes`, `bufferChunkIndex`, `GLB_CHUNK_ENCODING_PLAIN`,
+version helpers (`isValidVersion`, `tryParseVersion`, `parseVersion`, `compareVersions`,
+`minVersionAtLeast`), `downlevelTo20`, `convertGlbV3ToV2`, `findQuantizedAttributes`,
+`findSparseIndexedAttributes`, `validateGltf21`, `resolveJsonPointer`, plus the JSON-splicing
+helpers (`locateJsonSpan`, `applyEdits`, `spliceGraph`, `extensionsNeededByGraph`) and types.
+
+```js
+import { parseContainer, minVersionAtLeast, downlevelTo20 } from "@gltfi/runtime/gltf";
+const c = parseContainer(new Uint8Array(await (await fetch("a.glb")).arrayBuffer()));
+if (minVersionAtLeast(c.json, "2.1")) downlevelTo20(c.json);
+```
+
 ## Node helpers: `@gltfi/runtime/node`
 
 ```ts

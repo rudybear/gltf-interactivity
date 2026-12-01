@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 - 2026-12-01
 
 - glTF 2.1 Object Model pointers (resolve, pointer/set, pointer/interpolate; interpreter and every compiled runtime), of which only `/nodes/{}/visible` and `/materials/{}/emissiveStrength` are gated on `asset.minVersion >= 2.1` (below that: pointer/get `isValid` false, set/interpolate take `err`); the structural pointers resolve whenever the JSON exists, and `*.length` of an absent array is invalid like the generic path: `/nodes/{}/visible` (bool, default true, mutable), `/materials/{}/emissiveStrength` (float, default 1, mutable), `/nodes/{}/boundingVolume/{translation,rotation,scale}` (float3/float4/float3, identity defaults, node needs a `boundingVolume`), `/shapes/{}/{box/size,capsule/*,cylinder/*,plane/sizeX|sizeZ,sphere/radius}` (defaults from the schema; the shape `type` must match; plane sizes have no default), read-only `/shapes.length`, `/files.length`, `/externalAssets.length` (int) and refs `/shapes/{}`, `/files/{}`, `/externalAssets/{}`, `/externalAssets/{}/file`, `/nodes/{}/externalAsset`. KHR_node_visibility / KHR_materials_emissive_strength pointers keep working; effective visibility is core && extension (`effectiveNodeVisible`).
 - `/extensions/KHR_interactivity/asset/majorVersion|minorVersion` report the glTF version this engine supports for the asset: 2.1 when `minVersion >= 2.1`, else 2.0 (was a constant 2.0).
