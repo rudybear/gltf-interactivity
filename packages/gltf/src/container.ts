@@ -13,15 +13,25 @@
 // every other GLB chunk (BIN, and any unrecognized chunk type) is carried
 // through byte-verbatim, in its original position.
 
-export type GlbChunk = { type: number; bytes: Uint8Array };
+// `encoding` and `padding` are only populated for GLBv3 containers (GLBv2
+// chunks are always plain and carry no alignment padding of their own).
+// `padding` is the raw 0..7 byte run after chunkData up to the next 8-byte
+// boundary (or trailing bytes after the last chunk); it is retained so
+// writeContainer can reproduce an unchanged file byte-for-byte.
+export type GlbChunk = { type: number; bytes: Uint8Array; encoding?: number; padding?: Uint8Array };
 
 export type Container =
   | {
       kind: "glb";
+      // Container version (GLB header). Absent is treated as 2.
+      glbVersion?: 2 | 3;
       chunks: GlbChunk[];
       jsonChunkIndex: number;
       jsonText: string;
       json: any;
+      // Implicit buffer-0 data: GLBv2: the first BIN chunk; GLBv3: chunk 1 if
+      // it is a plainly-encoded BIN chunk. Use getBufferBytes for the general
+      // (buffer.chunk-aware) lookup.
       binaryChunk?: ArrayBuffer;
     }
   | { kind: "gltf"; jsonText: string; json: any };
@@ -33,6 +43,7 @@ export type JsonEdit = { start: number; end: number; replacement: string };
 const GLB_MAGIC = 0x46546c67;
 const CHUNK_JSON = 0x4e4f534a;
 const CHUNK_BIN = 0x004e4942;
+export const GLB_CHUNK_ENCODING_PLAIN = 0;
 
 // ---------------------------------------------------------------------------
 // parseContainer / writeContainer
@@ -57,8 +68,84 @@ function isGlbBytes(bytes: Uint8Array): boolean {
   return view.getUint32(0, true) === GLB_MAGIC;
 }
 
+function readU64(view: DataView, offset: number, what: string): number {
+  const value = view.getBigUint64(offset, true);
+  if (value >> 63n !== 0n) {
+    throw new Error(`GLB ${what} has its most significant bit set.`);
+  }
+  if (value > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new Error(`GLB ${what} exceeds Number.MAX_SAFE_INTEGER and is not supported.`);
+  }
+  return Number(value);
+}
+
 function parseGlbContainer(bytes: Uint8Array): Container {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const version = view.getUint32(4, true);
+  if (version !== 2 && version !== 3) {
+    throw new Error(`Unsupported GLB container version ${version} (expected 2 or 3).`);
+  }
+  return version === 2 ? parseGlbV2(bytes, view) : parseGlbV3(bytes, view);
+}
+
+function parseGlbV3(bytes: Uint8Array, view: DataView): Container {
+  if (bytes.byteLength < 16) {
+    throw new Error("GLB too short for a version 3 header.");
+  }
+  const totalLength = readU64(view, 8, "length");
+  if (totalLength !== bytes.byteLength) {
+    throw new Error("GLB length mismatch.");
+  }
+
+  let offset = 16;
+  const chunks: GlbChunk[] = [];
+  let jsonChunkIndex = -1;
+  let jsonText: string | undefined;
+  let json: any;
+
+  while (offset < totalLength) {
+    if (offset + 16 > totalLength) {
+      throw new Error("GLB chunk header out of bounds.");
+    }
+    const chunkType = view.getUint32(offset, true);
+    const encoding = view.getUint32(offset + 4, true);
+    const chunkLength = readU64(view, offset + 8, "chunkLength");
+    const chunkStart = offset + 16;
+    const chunkEnd = chunkStart + chunkLength;
+    if (chunkEnd > totalLength) {
+      throw new Error("GLB chunk out of bounds.");
+    }
+    const chunkBytes = bytes.slice(chunkStart, chunkEnd);
+    const next = Math.min(Math.ceil(chunkEnd / 8) * 8, totalLength);
+    const padding = bytes.slice(chunkEnd, next);
+    chunks.push({ type: chunkType, bytes: chunkBytes, encoding, padding });
+
+    if (chunkType === CHUNK_JSON && jsonChunkIndex === -1) {
+      if (encoding !== GLB_CHUNK_ENCODING_PLAIN) {
+        throw new Error(
+          `GLB main JSON chunk has unknown chunk encoding 0x${encoding.toString(16)}; refusing to load.`
+        );
+      }
+      jsonChunkIndex = chunks.length - 1;
+      jsonText = new TextDecoder().decode(chunkBytes);
+      json = JSON.parse(jsonText);
+    }
+    offset = next;
+  }
+
+  if (jsonChunkIndex === -1 || jsonText === undefined) {
+    throw new Error("GLB missing JSON chunk.");
+  }
+
+  const implicit = chunks[1];
+  const binaryChunk =
+    implicit && implicit.type === CHUNK_BIN && implicit.encoding === GLB_CHUNK_ENCODING_PLAIN
+      ? (implicit.bytes.buffer as ArrayBuffer)
+      : undefined;
+  return { kind: "glb", glbVersion: 3, chunks, jsonChunkIndex, jsonText, json, binaryChunk };
+}
+
+function parseGlbV2(bytes: Uint8Array, view: DataView): Container {
   const totalLength = view.getUint32(8, true);
   if (totalLength !== bytes.byteLength) {
     throw new Error("GLB length mismatch.");
@@ -104,7 +191,7 @@ function parseGlbContainer(bytes: Uint8Array): Container {
     throw new Error("GLB missing JSON chunk.");
   }
 
-  return { kind: "glb", chunks, jsonChunkIndex, jsonText, json, binaryChunk };
+  return { kind: "glb", glbVersion: 2, chunks, jsonChunkIndex, jsonText, json, binaryChunk };
 }
 
 // Mirrors parseGlb/writeGlb's padding convention in index.ts (JSON padded
@@ -124,6 +211,9 @@ function padTo4(bytes: Uint8Array, padByte: number): Uint8Array {
 export function writeContainer(container: Container): Uint8Array | string {
   if (container.kind === "gltf") {
     return container.jsonText;
+  }
+  if (container.glbVersion === 3) {
+    return writeGlbV3(container);
   }
 
   const jsonBytes = padTo4(new TextEncoder().encode(container.jsonText), 0x20);
@@ -152,6 +242,121 @@ export function writeContainer(container: Container): Uint8Array | string {
   }
 
   return out;
+}
+
+function writeGlbV3(container: Extract<Container, { kind: "glb" }>): Uint8Array {
+  const jsonBytes = new TextEncoder().encode(container.jsonText);
+  const last = container.chunks.length - 1;
+  const parts = container.chunks.map((chunk, index) => {
+    const isJson = index === container.jsonChunkIndex;
+    const bytes = isJson ? jsonBytes : chunk.bytes;
+    const needed = index === last ? 0 : (8 - (bytes.length % 8)) % 8;
+    let padding: Uint8Array;
+    if (
+      chunk.padding &&
+      (!isJson || bytes.length === chunk.bytes.length) &&
+      (index === last || chunk.padding.length === needed)
+    ) {
+      // Unchanged chunk (or JSON chunk of unchanged length): reproduce the
+      // original padding bytes exactly.
+      padding = chunk.padding;
+    } else {
+      padding = new Uint8Array(needed);
+    }
+    return { bytes, padding, type: chunk.type, encoding: chunk.encoding ?? GLB_CHUNK_ENCODING_PLAIN };
+  });
+
+  let totalLength = 16;
+  for (const p of parts) {
+    totalLength += 16 + p.bytes.length + p.padding.length;
+  }
+
+  const out = new Uint8Array(totalLength);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, GLB_MAGIC, true);
+  view.setUint32(4, 3, true);
+  view.setBigUint64(8, BigInt(totalLength), true);
+
+  let offset = 16;
+  for (const p of parts) {
+    view.setUint32(offset, p.type, true);
+    view.setUint32(offset + 4, p.encoding, true);
+    view.setBigUint64(offset + 8, BigInt(p.bytes.length), true);
+    out.set(p.bytes, offset + 16);
+    out.set(p.padding, offset + 16 + p.bytes.length);
+    offset += 16 + p.bytes.length + p.padding.length;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Chunk / buffer data access (buffer.chunk + implicit buffer-0 rule)
+// ---------------------------------------------------------------------------
+
+/** Bytes of chunk `index`; throws if absent or if its chunkEncoding is unknown. */
+export function getChunkBytes(container: Container, index: number): Uint8Array {
+  if (container.kind !== "glb") {
+    throw new Error("Not a GLB container: there are no chunks.");
+  }
+  const chunk = container.chunks[index];
+  if (!chunk) {
+    throw new Error(`GLB has no chunk ${index}.`);
+  }
+  const encoding = chunk.encoding ?? GLB_CHUNK_ENCODING_PLAIN;
+  if (encoding !== GLB_CHUNK_ENCODING_PLAIN) {
+    throw new Error(`GLB chunk ${index} has unknown chunk encoding 0x${encoding.toString(16)}; refusing to load.`);
+  }
+  return chunk.bytes;
+}
+
+/** The GLB chunk index providing buffer `bufferIndex`'s data, or undefined when the buffer is URI-backed / has no GLB data source. */
+export function bufferChunkIndex(json: any, bufferIndex: number): number | undefined {
+  const buffer = json?.buffers?.[bufferIndex];
+  if (!buffer || typeof buffer !== "object") {
+    return undefined;
+  }
+  if (typeof buffer.chunk === "number") {
+    return buffer.chunk;
+  }
+  if (bufferIndex === 0 && buffer.uri === undefined) {
+    return 1;
+  }
+  return undefined;
+}
+
+/**
+ * Bytes for buffer `bufferIndex` from the GLB (honoring `buffer.chunk` and
+ * the implicit buffer-0 => chunk 1 rule), trimmed to `byteLength`. Returns
+ * undefined for URI-backed buffers; throws for a missing chunk, an implicit
+ * chunk that is not BIN, or a chunk with unknown encoding.
+ */
+export function getBufferBytes(container: Container, bufferIndex: number): Uint8Array | undefined {
+  if (container.kind !== "glb") {
+    return undefined;
+  }
+  const chunkIndex = bufferChunkIndex(container.json, bufferIndex);
+  if (chunkIndex === undefined) {
+    return undefined;
+  }
+  const buffer = container.json.buffers[bufferIndex];
+  const explicit = typeof buffer.chunk === "number";
+  const chunk = container.chunks[chunkIndex];
+  if (!chunk) {
+    throw new Error(`buffers[${bufferIndex}] references missing GLB chunk ${chunkIndex}.`);
+  }
+  if (!explicit && chunk.type !== CHUNK_BIN) {
+    throw new Error("buffers[0] implicitly references chunk 1, which is not a BIN chunk.");
+  }
+  const bytes = getChunkBytes(container, chunkIndex);
+  if (typeof buffer.byteLength === "number") {
+    if (buffer.byteLength > bytes.length) {
+      throw new Error(
+        `buffers[${bufferIndex}].byteLength (${buffer.byteLength}) exceeds chunk ${chunkIndex} length (${bytes.length}).`
+      );
+    }
+    return bytes.subarray(0, buffer.byteLength);
+  }
+  return bytes;
 }
 
 // ---------------------------------------------------------------------------
@@ -490,10 +695,11 @@ function rebuildContainerWithJsonText(container: Container, jsonText: string, js
     return { kind: "gltf", jsonText, json };
   }
   const chunks = container.chunks.map((chunk, index) =>
-    index === container.jsonChunkIndex ? { type: chunk.type, bytes: new TextEncoder().encode(jsonText) } : chunk
+    index === container.jsonChunkIndex ? { ...chunk, bytes: new TextEncoder().encode(jsonText) } : chunk
   );
   return {
     kind: "glb",
+    glbVersion: container.glbVersion,
     chunks,
     jsonChunkIndex: container.jsonChunkIndex,
     jsonText,
