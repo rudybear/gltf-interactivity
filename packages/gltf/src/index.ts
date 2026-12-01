@@ -2123,3 +2123,6 @@ function transformPoint(mat: Float32Array, x: number, y: number, z: number): [nu
   const nz = mat[2] * x + mat[6] * y + mat[10] * z + mat[14];
   return [nx, ny, nz];
 }
+export * from "./version.js";
+export * from "./downlevel.js";
+export * from "./validate21.js";
