@@ -100,3 +100,128 @@ codes). `role: "support"` marks files only referenced by others.
 - External asset cycle detection needs loading the referenced files and is not done by
   the structural validator.
 - Draft schemas lack `node.visible` and `material.emissiveStrength` (prose only).
+
+# glTF 2.1 support (phase P1): Object Model, KHR_interactivity runtimes
+
+## What changed
+
+All pointer-resolving code (interpreter `@gltfi/runtime`, `@gltfi/runtime-lib`, and the
+Lua / Python / C# / GDScript runtimes) gained the glTF 2.1 core Object Model additions. The
+rules live once in TypeScript (`packages/kernel/src/object-model-21.ts`) and are ported line
+for line to `pointer.lua`, `object_model_21.py`, `ObjectModel21.cs`, `pointer.gd`; the
+conformance suite below is what keeps the five copies equal.
+
+Gating: every pointer in the table resolves **only when `asset.minVersion >= 2.1`**
+(`asset.version` alone never activates it). Otherwise `pointer/get` gives `isValid=false`
+and `pointer/set` / `pointer/interpolate` take `err`; all gated pointers are treated alike,
+including the structural ones (shapes, files, external assets, bounding volumes) that the
+validator checks regardless of `minVersion`. Existing extension pointers are unaffected.
+
+| Pointer | Type | Default / rule | Mutable |
+| --- | --- | --- | --- |
+| `/nodes/{}/visible` | bool | true | yes (see upstream gap) |
+| `/materials/{}/emissiveStrength` | float | 1 | yes (see upstream gap) |
+| `/nodes/{}/boundingVolume/translation` | float3 | [0,0,0]; node must have a `boundingVolume` | yes |
+| `/nodes/{}/boundingVolume/rotation` | float4 | [0,0,0,1] | yes |
+| `/nodes/{}/boundingVolume/scale` | float3 | [1,1,1] | yes |
+| `/shapes/{}/box/size` | float3 | [1,1,1]; `shapes[i].type` must equal the group name | yes |
+| `/shapes/{}/capsule/height` / `radiusBottom` / `radiusTop` | float | 1 / 0.5 / 0.5 | yes |
+| `/shapes/{}/cylinder/height` / `radiusBottom` / `radiusTop` | float | 2 / 0.5 / 0.5 | yes |
+| `/shapes/{}/plane/sizeX` / `sizeZ` | float | no default (absent = infinite): invalid until present | yes, only when present |
+| `/shapes/{}/sphere/radius` | float | 0.5 | yes |
+| `/shapes.length`, `/files.length`, `/externalAssets.length` | int | 0 when the array is absent | read-only |
+| `/shapes/{}`, `/files/{}`, `/externalAssets/{}` | ref | valid iff the element exists | read-only |
+| `/externalAssets/{}/file` | ref | `/files/<file>`; invalid when `file` is missing/out of range | read-only |
+| `/nodes/{}/externalAsset` | ref | `/externalAssets/<n>`, or the null ref `""` (valid) when unset | read-only |
+
+Type matching is strict for these pointers (a `float` node on a `bool` pointer, or an `int`
+node on a `float` pointer, is a mismatch: get -> `isValid=false`, set -> `err`). Writes go
+through the generic JSON writer, so writing `/shapes/1/sphere/radius` creates the missing
+`sphere` object; boundingVolume/shape writes only update the stored JSON (hosts read it).
+Static check `isReadOnlyPointer` and the `canWritePointer` shortcut in
+`packages/kernel/src/pointer-write.ts` carry the read-only/type rules for all runtimes.
+
+### Upstream gap: core `visible` and `emissiveStrength` pointers
+
+The draft Object Model has no `/nodes/{}/visible` or `/materials/{}/emissiveStrength` row
+although the core spec defines both properties. We add them as mutable core pointers (gated
+as above) and keep `KHR_node_visibility` / `KHR_materials_emissive_strength` pointers
+working. If a node has both forms, **effective visibility = core && extension**
+(`effectiveNodeVisible`; in `@gltfi/gltf`'s `RenderNode`, `visible = coreVisible &&
+extVisible`; the animation `visible` target and `pointer/set` on `/nodes/{}/visible` both
+reach `applyInteractivityPointer` with the same pointer string). To be raised upstream.
+
+### KHR_interactivity `asset/majorVersion|minorVersion`
+
+The corpus text and the spec summary define them as "the engine's supported spec version",
+not the asset's `asset.version`. Decision: they report the glTF version this engine supports
+**for this asset**: `2/1` when 2.1 features are active (`minVersion >= 2.1`), else `2/0` (the
+corpus' `AssetCapabilities_GetTests` still expects 2/0 for its 2.0 assets). Same code path in
+all runtimes (`assetCapabilityVersion`). Ambiguity: a graph cannot tell "engine supports 2.1"
+from "asset opted in"; if upstream clarifies that the pointers are asset-independent the
+change is one function.
+
+### Animation
+
+Channel `target.path == "visible"` (STEP only, SCALAR uint8, nonzero = true) is sampled by
+every runtime's animation code (kernel `animation.ts` and its ports) when `minVersion >= 2.1`;
+it writes `node.visible` (boolean) and reports `/nodes/{n}/visible` with a real boolean to the
+host callback (`onPointerSet`), exactly like `pointer/set`. Below 2.1 the channel is skipped
+(counted in `skippedChannels`). `KHR_animation_pointer` targeting the visibility extension
+pointer is unchanged. The viewer's own non-interactivity animation player (`@gltfi/gltf`
+`applyAnimationFrame`) does not yet play `visible` channels.
+
+### Validation
+
+`validateGraphPointers(graph, gltf)` (`@gltfi/kernel`, re-exported by `@gltfi/verify`; run by
+`gltfi apply`) is the asset-aware pass: `GV170` warning (2.1 pointer used while
+`minVersion < 2.1`), `GV171` error (node type differs from the pointer's Object Model type),
+`GV172` warning (set/interpolate on a read-only pointer). The plain graph validator never saw
+the asset and is unchanged; there is no static per-pointer type table in IR/validate, so
+nothing else needed extending.
+
+### Conformance
+
+`conformance/gltf21/Tests/Interactivity` (same layout and judge protocol as the Khronos
+corpus; generated by `pnpm gen:gltf21-conformance`, `--check` is asserted by a vitest test):
+`pointers_get`, `pointers_set` (get/set/interpolate, err flows), `gating_minversion_20`,
+`gating_version_21_without_minversion`, `animation_visible`, `animation_visible_gated`.
+`pnpm conf:gltf21` runs it on the interpreter, compiled TS/Lua/Python/C#/GDScript and the five
+round-trip pipelines (`GLTFI_CONFORMANCE_ROOT` redirects any existing runner to another corpus
+root).
+
+## Spec ambiguities hit in P1
+
+- The Object Model basics rule ("undefined properties with defaults are defined") does not say
+  whether an absent `boundingVolume` object makes its TRS pointers valid; we require the object.
+- Plane `sizeX`/`sizeZ` have no default, so the pointers are invalid until set in the JSON.
+- `*.length` of an absent array: we return 0 (valid); the existing generic `/x.length` returns
+  invalid for an absent array.
+- Whether `/nodes/{}/boundingVolume/*` and the structural pointers are gated by `minVersion`
+  (P0 validates the structures unconditionally); we gate all pointers uniformly.
+- Value range constraints (e.g. `exclusiveMinimum` of shape sizes) are not enforced on write.
+
+## Note for the next phase: running graphs of nested external assets
+
+What the runtime architecture implies (nothing of this is implemented):
+
+- Every runtime owns exactly one **cloned** glTF JSON (`prepareGltfData` /
+  `createEngine`'s clone); every pointer string, reference (`"/nodes/3"`, `"/animations/0"`),
+  animation index and variable index is relative to that single document, and refs are plain
+  strings that are validated against the pointer's own literal prefix
+  (`resolvePointerTemplate`). A nested asset would need either its own runtime instance per
+  `externalAsset` instantiation (clean, matches today's model) or a namespaced pointer space;
+  the former needs no change to pointer resolution, the latter changes every ref format.
+- Cross-asset communication already exists as the kernel `EventBus` (`event-bus.ts`,
+  `InteractivityRuntime.joinEventBus`): public custom events (ids not starting with `_`)
+  are forwarded same-tick, FIFO, in join order to every other joined runtime with a matching
+  `event/receive`; `ref` values are forwarded verbatim (so a ref is only meaningful in the
+  receiver if both assets share index layouts). Instantiated external assets could simply
+  join the parent's bus; parent->child "pointer" access would not exist and would need a new
+  mechanism (e.g. a ref-prefix per instance).
+- `files[].uri`/`bufferView` loading, `externalAsset` cycle detection and node instancing are
+  host work (`@gltfi/gltf` render scene); the interpreter only sees `/nodes/{}/externalAsset`
+  and `/externalAssets/{}/file` as read-only refs, which are enough for a graph to discover
+  which child is attached.
+- `activeCamera`, host callbacks (`onPointerSet`) and `onDirty` are per runtime, so a host
+  must fan child callbacks into one scene adapter with a node-index offset per instance.
