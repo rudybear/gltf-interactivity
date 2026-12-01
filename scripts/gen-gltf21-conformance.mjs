@@ -443,7 +443,7 @@ const SUITE = [
   { name: "pointers_set", ...pointerAsset(A21, setsGraph()) },
   { name: "gating_minversion_20", ...pointerAsset({ version: "2.0" }, gatingGraph(0)) },
   { name: "gating_version_21_without_minversion", ...pointerAsset({ version: "2.1" }, gatingGraph(0)) },
-  { name: "absent_array_length", ...pointerAsset(A21, absentLengthGraph(), { shapes: undefined, files: undefined, externalAssets: undefined, nodes: [{}], materials: undefined }) },
+  { name: "absent_array_length", ...pointerAsset(A21, absentLengthGraph(), { shapes: undefined, files: undefined, externalAssets: undefined, nodes: [{}], scenes: [{ nodes: [0] }], materials: undefined }) },
   { name: "animation_visible", ...animationAsset(A21, true) },
   { name: "animation_visible_gated", ...animationAsset({ version: "2.0" }, false) }
 ];
