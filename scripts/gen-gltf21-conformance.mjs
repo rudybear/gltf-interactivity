@@ -225,7 +225,7 @@ function sceneData() {
       { type: "cylinder" },
       { type: "plane", plane: { sizeX: 5 } }
     ],
-    files: [{ uri: "a.gltf" }, { uri: "b.gltf" }, { uri: "c.glb" }],
+    files: [{ uri: "a.gltf", mimeType: "model/gltf+json" }, { uri: "b.gltf", mimeType: "model/gltf+json" }, { uri: "c.glb", mimeType: "model/gltf-binary" }],
     externalAssets: [{ file: 0 }, { file: 2 }]
   };
 }

@@ -163,3 +163,17 @@ describe("conformance/gltf21 generator", () => {
     expect(r.status, r.stderr).toBe(0);
   });
 });
+
+describe("conformance/gltf21 assets are structurally valid glTF 2.1", () => {
+  it("validateGltf21 reports no errors for any suite asset", async () => {
+    const { parseContainer, validateGltf21 } = await import("@gltfi/gltf");
+    const dir = path.join(ROOT, "conformance/gltf21");
+    const glbs = (fs.readdirSync(dir, { recursive: true }) as string[]).filter((f) => f.endsWith(".glb"));
+    expect(glbs.length).toBeGreaterThan(0);
+    for (const f of glbs) {
+      const c = parseContainer(new Uint8Array(fs.readFileSync(path.join(dir, f))));
+      const errors = validateGltf21(c.json, c).filter((d) => d.severity === "error");
+      expect(errors, f).toEqual([]);
+    }
+  });
+});
