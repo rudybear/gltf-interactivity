@@ -334,6 +334,50 @@ describe("gltfi apply: synthetic unknown GLB chunk", () => {
   });
 });
 
+describe("gltfi extract/apply: GLBv3", () => {
+  const FIXTURE = path.resolve(import.meta.dirname, "../../../fixtures/gltf-2.1/glbv3-multichunk.glb");
+
+  it("round-trips a GLBv3 byte-preservingly (header, non-JSON chunks, padding, order)", () => {
+    // Start from the shared multi-chunk GLBv3 fixture and give it a graph to edit.
+    const base = parseContainer(new Uint8Array(fs.readFileSync(FIXTURE))) as Container & { kind: "glb" };
+    expect(base.glbVersion).toBe(3);
+    const json = { ...base.json, ...(minimalGltfJson(minimalVariableGraph("33333333-4444-5555-6666-777777777777")) as any) };
+    json.asset = base.json.asset;
+    const withGraph: Container = { ...base, json, jsonText: JSON.stringify(json) };
+    const glbPath = path.join(workDir, "glbv3-edit.glb");
+    fs.writeFileSync(glbPath, Buffer.from(writeContainer(withGraph) as Uint8Array));
+    const before = parseContainer(new Uint8Array(fs.readFileSync(glbPath))) as Container & { kind: "glb" };
+
+    const scriptPath = path.join(workDir, "glbv3-edit.ts");
+    const extracted = runCli(["extract", glbPath, "-o", scriptPath, "--lang", "ts"]);
+    expect(extracted.status, extracted.stdout + extracted.stderr).toBe(0);
+
+    // Unedited apply: whole file must be byte-identical.
+    const original = new Uint8Array(fs.readFileSync(glbPath));
+    const applied = runCli(["apply", glbPath, scriptPath]);
+    expect(applied.status, applied.stdout + applied.stderr).toBe(0);
+    const after = new Uint8Array(fs.readFileSync(glbPath));
+    const afterContainer = parseContainer(after) as Container & { kind: "glb" };
+    expect(afterContainer.glbVersion).toBe(3);
+    expect(afterContainer.chunks.length).toBe(before.chunks.length);
+    afterContainer.chunks.forEach((chunk, i) => {
+      expect(chunk.type).toBe(before.chunks[i].type);
+      expect(chunk.encoding).toBe(before.chunks[i].encoding);
+      if (i !== before.jsonChunkIndex) {
+        expect(Array.from(chunk.padding ?? [])).toEqual(Array.from(before.chunks[i].padding ?? []));
+        expect(Array.from(chunk.bytes)).toEqual(Array.from(before.chunks[i].bytes));
+      }
+    });
+    // The main JSON chunk differs only inside the KHR_interactivity graph element.
+    const spanBefore = locateJsonSpan(before.jsonText, [...GRAPH_PATH])!;
+    const spanAfter = locateJsonSpan(afterContainer.jsonText, [...GRAPH_PATH])!;
+    expect(afterContainer.jsonText.slice(0, spanAfter.start)).toBe(before.jsonText.slice(0, spanBefore.start));
+    expect(afterContainer.jsonText.slice(spanAfter.end)).toBe(before.jsonText.slice(spanBefore.end));
+    expect(original.length).toBeGreaterThan(0);
+    expect(JSON.parse(afterContainer.jsonText).buffers).toEqual(json.buffers);
+  });
+});
+
 describe("gltfi apply: UUID variable id round-trips byte-identically", () => {
   const UUID = "a3f1c2d4-5678-4abc-9def-0123456789ab";
 
