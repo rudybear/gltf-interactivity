@@ -102,9 +102,10 @@ nested asset. Proposal: specify both.
 The spec defines scene-graph instancing only. For nested assets carrying
 `KHR_interactivity`, `KHR_animation_pointer` or physics, it is undefined whether each
 instance runs its own graph/animations, what pointers resolve against, and whether events
-cross asset boundaries. Implemented (three-adapter, gltf-webgpu): one interactivity engine per
+cross asset boundaries. Implemented (@gltfi/three-adapter 0.2.0): one interactivity engine per
 instantiated copy, pointers resolve against the nested asset's own JSON, public custom events
-shared on one event bus. Proposal: at least a non-normative note; ideally an extension.
+shared on one event bus. (gltf-webgpu and Lux flatten nested scene graphs and do not run
+nested graphs/animations.) Proposal: at least a non-normative note; ideally an extension.
 
 ### E3. External asset cycles
 No statement that reference cycles are invalid. Implemented: loaders detect and refuse.
