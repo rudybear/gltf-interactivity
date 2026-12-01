@@ -320,6 +320,9 @@ function setsGraph() {
   }, 1);
 }
 
+// Without minVersion >= 2.1 only the promoted core properties (`visible`,
+// `emissiveStrength`) are gated; the structural 2.1 pointers (boundingVolume,
+// shapes, files, externalAssets) resolve whenever the JSON exists.
 function gatingGraph(expectMinor) {
   return makeGraph((g) => {
     const I = (v) => g.lit("int", v);
@@ -327,19 +330,38 @@ function gatingGraph(expectMinor) {
     g.checkGet("asset/minorVersion is 0", "/extensions/KHR_interactivity/asset/minorVersion", "int", { valid: true, value: expectMinor });
     g.checkGet("gated: node visible", "/nodes/[nodeIndex]/visible", "bool", { valid: false }, { nodeIndex: I(1) });
     g.checkGet("gated: emissiveStrength", "/materials/[m]/emissiveStrength", "float", { valid: false }, { m: I(1) });
-    g.checkGet("gated: boundingVolume translation", "/nodes/[nodeIndex]/boundingVolume/translation", "float3", { valid: false }, { nodeIndex: I(2) });
-    g.checkGet("gated: box size", "/shapes/[s]/box/size", "float3", { valid: false }, { s: I(0) });
-    g.checkGet("gated: shapes.length", "/shapes.length", "int", { valid: false });
-    g.checkGet("gated: files.length", "/files.length", "int", { valid: false });
-    g.checkGet("gated: externalAssets.length", "/externalAssets.length", "int", { valid: false });
-    g.checkGet("gated: shape ref", "/shapes/[s]", "ref", { valid: false }, { s: I(0) });
-    g.checkGet("gated: node externalAsset ref", "/nodes/[nodeIndex]/externalAsset", "ref", { valid: false }, { nodeIndex: I(3) });
+    g.checkGet("ungated: boundingVolume translation", "/nodes/[nodeIndex]/boundingVolume/translation", "float3", { valid: true, value: [1, 2, 3] }, { nodeIndex: I(2) });
+    g.checkGet("ungated: boundingVolume rotation default", "/nodes/[nodeIndex]/boundingVolume/rotation", "float4", { valid: true, value: [0, 0, 0, 1] }, { nodeIndex: I(2) });
+    g.checkGet("ungated: box size", "/shapes/[s]/box/size", "float3", { valid: true, value: [2, 3, 4] }, { s: I(0) });
+    g.checkGet("ungated: sphere radius default", "/shapes/[s]/sphere/radius", "float", { valid: true, value: 0.5 }, { s: I(1) });
+    g.checkGet("ungated: shapes.length", "/shapes.length", "int", { valid: true, value: 5 });
+    g.checkGet("ungated: files.length", "/files.length", "int", { valid: true, value: 3 });
+    g.checkGet("ungated: externalAssets.length", "/externalAssets.length", "int", { valid: true, value: 2 });
+    g.checkGet("ungated: shape ref", "/shapes/[s]", "ref", { valid: true, value: null }, { s: I(0) });
+    g.checkRefChain("ungated: node externalAsset -> file ref chain", [
+      { pointer: "/nodes/[nodeIndex]/externalAsset", params: { nodeIndex: I(3) } },
+      { pointer: "/externalAssets/{ea}/file", param: "ea" },
+      { pointer: "/files/{f}", param: "f" }
+    ], true);
     g.checkGet("extension emissive pointer still works", "/materials/[m]/extensions/KHR_materials_emissive_strength/emissiveStrength", "float", { valid: true, value: 7 }, { m: I(1) });
     g.checkGet("extension visibility pointer still works", "/nodes/[nodeIndex]/extensions/KHR_node_visibility/visible", "bool", { valid: true, value: false }, { nodeIndex: I(4) });
     g.checkSet("gated: set node visible errs", "/nodes/[nodeIndex]/visible", "bool", false, { params: N(I(0)), expectErr: true });
     g.checkSet("gated: set emissiveStrength errs", "/materials/[m]/emissiveStrength", "float", 2, { params: { m: I(0) }, expectErr: true });
-    g.checkSet("gated: set box size errs", "/shapes/[s]/box/size", "float3", [1, 1, 1], { params: { s: I(0) }, expectErr: true });
+    g.checkSet("ungated: set box size", "/shapes/[s]/box/size", "float3", [1, 1, 1], { params: { s: I(0) }, then: { pointer: "/shapes/[s]/box/size", sig: "float3", value: [1, 1, 1] } });
+    g.checkSet("ungated: set boundingVolume translation", "/nodes/[nodeIndex]/boundingVolume/translation", "float3", [7, 8, 9], { params: N(I(2)), then: { pointer: "/nodes/[nodeIndex]/boundingVolume/translation", sig: "float3", value: [7, 8, 9] } });
     g.checkInterp("gated: interpolate emissiveStrength errs", "/materials/[m]/emissiveStrength", "float", 3, { expectErr: true, params: { m: I(1) } });
+  });
+}
+
+// `*.length` of an absent array behaves like the generic path (e.g.
+// `/animations.length`): invalid. Present arrays give their length.
+function absentLengthGraph() {
+  return makeGraph((g) => {
+    g.checkGet("/shapes.length absent", "/shapes.length", "int", { valid: false });
+    g.checkGet("/files.length absent", "/files.length", "int", { valid: false });
+    g.checkGet("/externalAssets.length absent", "/externalAssets.length", "int", { valid: false });
+    g.checkGet("/animations.length absent (generic path)", "/animations.length", "int", { valid: false });
+    g.checkGet("/nodes.length present", "/nodes.length", "int", { valid: true, value: 1 });
   });
 }
 
@@ -411,9 +433,9 @@ function animationAsset(header, active) {
   return { json, bin, subTests };
 }
 
-function pointerAsset(header, graphObj) {
+function pointerAsset(header, graphObj, overrides = {}) {
   const { graph, subTests } = graphObj;
-  return { json: { ...assetJson(header), extensions: { KHR_interactivity: { graphs: [graph], graph: 0 } } }, bin: null, subTests };
+  return { json: { ...assetJson(header), ...overrides, extensions: { KHR_interactivity: { graphs: [graph], graph: 0 } } }, bin: null, subTests };
 }
 
 const SUITE = [
@@ -421,6 +443,7 @@ const SUITE = [
   { name: "pointers_set", ...pointerAsset(A21, setsGraph()) },
   { name: "gating_minversion_20", ...pointerAsset({ version: "2.0" }, gatingGraph(0)) },
   { name: "gating_version_21_without_minversion", ...pointerAsset({ version: "2.1" }, gatingGraph(0)) },
+  { name: "absent_array_length", ...pointerAsset(A21, absentLengthGraph(), { shapes: undefined, files: undefined, externalAssets: undefined, nodes: [{}], materials: undefined }) },
   { name: "animation_visible", ...animationAsset(A21, true) },
   { name: "animation_visible_gated", ...animationAsset({ version: "2.0" }, false) }
 ];

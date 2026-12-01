@@ -298,7 +298,8 @@ export type RenderPrimitive = {
 
 export type RenderAnimationChannel = {
   targetNode: number;
-  path: "translation" | "rotation" | "scale";
+  // "visible": glTF 2.1 core target (STEP, SCALAR uint8), only when minVersion >= 2.1.
+  path: "translation" | "rotation" | "scale" | "visible";
   input: Float32Array;
   output: Float32Array;
   componentCount: number;
@@ -733,7 +734,10 @@ export function applyAnimationFrame(scene: RenderScene, time: number, animationI
     if (!node) {
       continue;
     }
-    if (channel.path === "translation") {
+    if (channel.path === "visible") {
+      node.coreVisible = (value[0] ?? 0) !== 0;
+      node.visible = node.coreVisible && node.extVisible;
+    } else if (channel.path === "translation") {
       node.translation = [value[0], value[1], value[2]];
     } else if (channel.path === "scale") {
       node.scale = [value[0], value[1], value[2]];
@@ -1366,11 +1370,18 @@ function buildAnimations(json: GltfJson, buffers: ArrayBuffer[], nodes: RenderNo
           interpolation: sampler.interpolation ?? "LINEAR"
         });
       } else {
-        const path = channel.target?.path as "translation" | "rotation" | "scale";
+        const path = channel.target?.path as "translation" | "rotation" | "scale" | "visible";
         if (!path) {
           continue;
         }
         const targetNode = channel.target?.node ?? 0;
+        if (path === "visible") {
+          if (!minVersionAtLeast(json, "2.1")) {
+            continue;
+          }
+          channels.push({ targetNode, path, input, output, componentCount, interpolation: "STEP" });
+          continue;
+        }
         if (nodes[targetNode]) {
           nodes[targetNode].animatedTrs = true;
         }

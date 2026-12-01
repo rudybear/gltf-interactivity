@@ -1,0 +1,58 @@
+{
+  "glbFileName": "absent_array_length.glb",
+  "name": "gltf21/absent_array_length",
+  "tests": [
+    {
+      "name": "gltf21/absent_array_length",
+      "description": "",
+      "entryPoints": [],
+      "subTests": [
+        {
+          "name": "/shapes.length absent",
+          "resultVarId": 0,
+          "successResultVarId": 0,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "/files.length absent",
+          "resultVarId": 1,
+          "successResultVarId": 1,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "/externalAssets.length absent",
+          "resultVarId": 2,
+          "successResultVarId": 2,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "/animations.length absent (generic path)",
+          "resultVarId": 3,
+          "successResultVarId": 3,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "/nodes.length present",
+          "resultVarId": 4,
+          "successResultVarId": 4,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        }
+      ]
+    }
+  ]
+}

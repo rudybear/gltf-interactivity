@@ -342,7 +342,8 @@ static func resolve_core21_pointer(gltf, resolved: String) -> Variant:
 	var typ: String = p["type"]
 	var ro: bool = p["readOnly"]
 	var bad := {"type": typ, "readOnly": ro, "value": null, "isValid": false}
-	if not core21_active(gltf):
+	# only the promoted core properties are gated on minVersion >= 2.1
+	if (p["kind"] == "nodeVisible" or p["kind"] == "emissiveStrength") and not core21_active(gltf):
 		return bad
 	var ok := func(v): return {"type": typ, "readOnly": ro, "value": v, "isValid": true}
 	match p["kind"]:
@@ -382,7 +383,10 @@ static func resolve_core21_pointer(gltf, resolved: String) -> Variant:
 			return ok.call(prm["def"])
 		"length":
 			var arr = gltf.get(p["collection"])
-			return ok.call(arr.size() if arr is Array else 0)
+			# absent array: invalid, same as the generic `/x.length` path
+			if not (arr is Array):
+				return bad
+			return ok.call(arr.size())
 		"ref":
 			var el = _c21_elem(gltf, p["collection"], p["index"])
 			if el == null:

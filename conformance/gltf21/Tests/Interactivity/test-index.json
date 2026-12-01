@@ -28,6 +28,13 @@
     }
   },
   {
+    "name": "gltf21/absent_array_length",
+    "variants": {
+      "glTF-Binary": "absent_array_length.glb",
+      "test-Json": "absent_array_length.json"
+    }
+  },
+  {
     "name": "gltf21/animation_visible",
     "variants": {
       "glTF-Binary": "animation_visible.glb",

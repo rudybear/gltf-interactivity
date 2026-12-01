@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- glTF 2.1 Object Model pointers, `visible` animation channel, `asset/majorVersion|minorVersion` and `validateGraphPointers` (see `@gltfi/runtime` Unreleased); `gltfi apply` warns about 2.1 pointers in pre-2.1 assets (GV170) and rejects pointer type mismatches (GV171).
+- glTF 2.1 Object Model pointers, `visible` animation channel, `asset/majorVersion|minorVersion` and `validateGraphPointers` (see `@gltfi/runtime` Unreleased); `gltfi apply` warns about gated 2.1 pointers (visible, emissiveStrength) in pre-2.1 assets (GV170) and rejects pointer type mismatches (GV171).
 
 ## 0.4.2
 

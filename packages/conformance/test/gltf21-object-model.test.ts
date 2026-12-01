@@ -38,7 +38,14 @@ describe("glTF 2.1 core pointers (kernel)", () => {
     expect(core21Active(doc({ version: "2.0", minVersion: "2.0" }))).toBe(false);
     const off = doc({ version: "2.1" });
     expect(resolveCore21Pointer(off, "/nodes/1/visible")?.isValid).toBe(false);
-    expect(resolveCore21Pointer(off, "/shapes.length")?.isValid).toBe(false);
+    expect(resolveCore21Pointer(off, "/materials/1/emissiveStrength")?.isValid).toBe(false);
+    // structural pointers are not gated on minVersion
+    expect(resolveCore21Pointer(off, "/shapes.length")?.isValid).toBe(true);
+    expect(resolveCore21Pointer(off, "/nodes/1/boundingVolume/translation")?.value).toEqual([1, 2, 3]);
+    expect(resolveCore21Pointer(off, "/shapes/0/box/size")?.isValid).toBe(true);
+    expect(resolveCore21Pointer(off, "/nodes/2/externalAsset")?.value).toBe("/externalAssets/0");
+    // absent array behaves like the generic `/x.length` path: invalid
+    expect(resolveCore21Pointer({ asset: { version: "2.1" } }, "/shapes.length")?.isValid).toBe(false);
     expect(resolveCore21Pointer(off, "/nodes/0/extensions/KHR_node_visibility/visible")).toBeNull();
   });
 
@@ -76,7 +83,7 @@ describe("glTF 2.1 core pointers (kernel)", () => {
     expect(canWritePointer("/nodes/0/visible", "float", resolve)).toBe(false);
     expect(canWritePointer("/shapes/1/plane/sizeZ", "float", resolve)).toBe(false);
     expect(canWritePointer("/shapes.length", "int", resolve)).toBe(false);
-    expect(core21PointerInfo("/nodes/3/boundingVolume/rotation")).toEqual({ type: "float4", readOnly: false });
+    expect(core21PointerInfo("/nodes/3/boundingVolume/rotation")).toEqual({ type: "float4", readOnly: false, gated: false });
     expect(core21PointerInfo("/nodes/3/translation")).toBeNull();
   });
 
@@ -107,6 +114,8 @@ describe("validateGraphPointers", () => {
     const d = validateGraphPointers(graph("/nodes/[n]/visible", "bool"), { asset: { version: "2.0" } });
     expect(d.map((x) => [x.severity, x.code])).toEqual([["warning", "GV170"]]);
     expect(validateGraphPointers(graph("/nodes/[n]/visible", "bool"), { asset: { version: "2.1", minVersion: "2.1" } })).toEqual([]);
+    // structural pointers are never gated, so no warning
+    expect(validateGraphPointers(graph("/shapes/[n]/sphere/radius", "float"), { asset: { version: "2.0" } })).toEqual([]);
   });
   it("reports a type mismatch as an error and read-only writes as a warning", () => {
     const active = { asset: { version: "2.1", minVersion: "2.1" } };

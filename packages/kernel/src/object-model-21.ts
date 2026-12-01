@@ -5,10 +5,14 @@
 // runtimes carry line-for-line ports of this file (pointer.lua / pointer.py /
 // Pointer.cs / pointer.gd), so keep the rules below simple and table-driven.
 //
-// Gating (forward compatibility): every pointer in this file resolves ONLY
-// when the asset's `asset.minVersion` is >= 2.1 (`asset.version` alone never
-// activates anything). Otherwise pointer/get reports isValid=false and
-// pointer/set / pointer/interpolate take the `err` flow.
+// Gating (forward compatibility): only the PROMOTED core properties
+// (`/nodes/{}/visible`, `/materials/{}/emissiveStrength`) resolve ONLY when
+// the asset's `asset.minVersion` is >= 2.1 (`asset.version` alone never
+// activates anything); otherwise pointer/get reports isValid=false and
+// pointer/set / pointer/interpolate take the `err` flow. The structural 2.1
+// pointers (boundingVolume, shapes, files, externalAssets) have no minVersion
+// rule in the spec (a 2.0-only client just ignores those JSON properties), so
+// they resolve whenever the underlying JSON exists.
 //
 // Spec gap (draft-2.1 ObjectModel has no core `/nodes/{}/visible` or
 // `/materials/{}/emissiveStrength` row although Specification.adoc defines
@@ -23,6 +27,10 @@ export type Core21Type = "bool" | "int" | "float" | "float3" | "float4" | "ref";
 export type Core21PointerInfo = {
   type: Core21Type;
   readOnly: boolean;
+  // True only for the promoted core properties (`visible`, `emissiveStrength`),
+  // which resolve only when asset.minVersion >= 2.1. The structural pointers
+  // (boundingVolume, shapes, files, externalAssets) resolve whenever the JSON exists.
+  gated: boolean;
 };
 
 export type Core21Result = {
@@ -134,17 +142,17 @@ function parse(resolved: string): Parsed | null {
 function infoOf(p: Parsed): Core21PointerInfo {
   switch (p.kind) {
     case "nodeVisible":
-      return { type: "bool", readOnly: false };
+      return { type: "bool", readOnly: false, gated: true };
     case "emissiveStrength":
-      return { type: "float", readOnly: false };
+      return { type: "float", readOnly: false, gated: true };
     case "bounding":
-      return { type: BOUNDING_PARAMS[p.prop].type, readOnly: false };
+      return { type: BOUNDING_PARAMS[p.prop].type, readOnly: false, gated: false };
     case "shape":
-      return { type: p.param.type, readOnly: false };
+      return { type: p.param.type, readOnly: false, gated: false };
     case "length":
-      return { type: "int", readOnly: true };
+      return { type: "int", readOnly: true, gated: false };
     default:
-      return { type: "ref", readOnly: true };
+      return { type: "ref", readOnly: true, gated: false };
   }
 }
 
@@ -174,7 +182,7 @@ export function resolveCore21Pointer(gltf: any, resolved: string): Core21Result 
   }
   const info = infoOf(p);
   const bad: Core21Result = { ...info, value: undefined, isValid: false };
-  if (!gltf || !core21Active(gltf)) {
+  if (!gltf || (info.gated && !core21Active(gltf))) {
     return bad;
   }
   const ok = (value: unknown): Core21Result => ({ ...info, value, isValid: true });
@@ -217,8 +225,10 @@ export function resolveCore21Pointer(gltf: any, resolved: string): Core21Result 
       return p.param.def === null ? bad : ok(p.param.def);
     }
     case "length": {
+      // Same as the generic `/x.length` path (e.g. `/animations.length`): an
+      // absent array makes the pointer invalid.
       const arr = gltf[p.collection];
-      return ok(Array.isArray(arr) ? arr.length : 0);
+      return Array.isArray(arr) ? ok(arr.length) : bad;
     }
     case "ref": {
       const el = gltf[p.collection]?.[p.index];

@@ -59,12 +59,12 @@ wired up.
 
 ### glTF 2.1 Object Model pointers
 
-When the asset declares `asset.minVersion >= 2.1`, `pointer/get|set|interpolate` also resolve
+`pointer/get|set|interpolate` also resolve
 the glTF 2.1 core pointers: `/nodes/{}/visible`, `/materials/{}/emissiveStrength`,
 `/nodes/{}/boundingVolume/{translation,rotation,scale}`, `/shapes/{}/<type>/<param>`, the
 read-only `/shapes.length`, `/files.length`, `/externalAssets.length` and the ref pointers
 `/shapes/{}`, `/files/{}`, `/externalAssets/{}`, `/externalAssets/{}/file`, `/nodes/{}/externalAsset`.
-Below 2.1 they do not resolve (`isValid` false / `err`). `applyPointer` receives the resolved
+Only `visible` and `emissiveStrength` are gated on `asset.minVersion >= 2.1` (below it: `isValid` false / `err`); the structural pointers resolve whenever the JSON exists. `applyPointer` receives the resolved
 pointer (e.g. `/nodes/3/visible`, a boolean); an animation channel targeting `visible` produces
 the same call. A node with both the core flag and `KHR_node_visibility` is visible only if both
 are true (`effectiveNodeVisible` in `@gltfi/kernel`). The `asset/majorVersion|minorVersion`

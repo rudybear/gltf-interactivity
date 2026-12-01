@@ -166,7 +166,8 @@ public static class ObjectModel21
         var (type, ro) = InfoOf(p);
         Core21Result Bad() => new() { Type = type, ReadOnly = ro, Value = null, IsValid = false };
         Core21Result Ok(object? v) => new() { Type = type, ReadOnly = ro, Value = v, IsValid = true };
-        if (gltf == null || !Core21Active(gltf))
+        // only the promoted core properties are gated on minVersion >= 2.1
+        if (gltf == null || ((p.Kind == "nodeVisible" || p.Kind == "emissiveStrength") && !Core21Active(gltf)))
         {
             return Bad();
         }
@@ -207,7 +208,8 @@ public static class ObjectModel21
             case "length":
             {
                 var arr = JsonUtil.GetChild(gltf, p.Collection) as JsonArray;
-                return Ok(arr != null ? (double)arr.Count : 0.0);
+                // absent array: invalid, same as the generic `/x.length` path
+                return arr != null ? Ok((double)arr.Count) : Bad();
             }
             case "ref":
             {

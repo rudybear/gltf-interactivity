@@ -3,7 +3,8 @@
 // separate opt-in pass that tools (gltfi validate, @gltfi/verify) run when the
 // asset is known.
 //
-//   GV170 (warning)  graph uses a glTF 2.1 core pointer but the asset's
+//   GV170 (warning)  graph uses a promoted glTF 2.1 core pointer (node visible,
+//                    material emissiveStrength) but the asset's
 //                    minVersion is < 2.1 (or absent): forward-compat gating,
 //                    the pointer will not resolve at runtime (get -> isValid
 //                    false, set/interpolate -> err).
@@ -44,7 +45,7 @@ export function validateGraphPointers(graph: unknown, gltf: unknown, graphIndex?
       return;
     }
     const base = { nodeIndex, section: S, path: `nodes[${nodeIndex}].configuration.pointer`, ...(graphIndex !== undefined ? { graphIndex } : {}) };
-    if (!active) {
+    if (info.gated && !active) {
       out.push({
         ...base,
         severity: "warning",

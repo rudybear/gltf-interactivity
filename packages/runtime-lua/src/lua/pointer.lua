@@ -341,8 +341,10 @@ function om21_resolve(gltf, resolved)
   local ty, ro = om21_infoOf(p)
   local function bad() return ty, ro, nil, false end
   local function ok(v) return ty, ro, v, true end
-  if type(gltf) ~= "table" or not om21_active(gltf) then return bad() end
   local k = p.kind
+  if type(gltf) ~= "table" then return bad() end
+  -- only the promoted core properties are gated on minVersion >= 2.1
+  if (k == "nodeVisible" or k == "emissiveStrength") and not om21_active(gltf) then return bad() end
   if k == "nodeVisible" then
     local node = om21_obj(gltf.nodes and gltf.nodes[p.node + 1])
     if not node then return bad() end
@@ -375,8 +377,9 @@ function om21_resolve(gltf, resolved)
     return ok(p.param.def)
   elseif k == "length" then
     local arr = gltf[p.collection]
+    -- absent array: invalid, same as the generic `/x.length` path
     if type(arr) == "table" then return ok(#arr) end
-    return ok(0)
+    return bad()
   elseif k == "ref" then
     local arr = gltf[p.collection]
     local el = type(arr) == "table" and arr[p.index + 1]

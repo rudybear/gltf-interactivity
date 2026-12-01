@@ -44,7 +44,7 @@
           ]
         },
         {
-          "name": "gated: boundingVolume translation",
+          "name": "ungated: boundingVolume translation",
           "resultVarId": 4,
           "successResultVarId": 4,
           "resultVarType": "bool",
@@ -53,7 +53,7 @@
           ]
         },
         {
-          "name": "gated: box size",
+          "name": "ungated: boundingVolume rotation default",
           "resultVarId": 5,
           "successResultVarId": 5,
           "resultVarType": "bool",
@@ -62,7 +62,7 @@
           ]
         },
         {
-          "name": "gated: shapes.length",
+          "name": "ungated: box size",
           "resultVarId": 6,
           "successResultVarId": 6,
           "resultVarType": "bool",
@@ -71,7 +71,7 @@
           ]
         },
         {
-          "name": "gated: files.length",
+          "name": "ungated: sphere radius default",
           "resultVarId": 7,
           "successResultVarId": 7,
           "resultVarType": "bool",
@@ -80,7 +80,7 @@
           ]
         },
         {
-          "name": "gated: externalAssets.length",
+          "name": "ungated: shapes.length",
           "resultVarId": 8,
           "successResultVarId": 8,
           "resultVarType": "bool",
@@ -89,7 +89,7 @@
           ]
         },
         {
-          "name": "gated: shape ref",
+          "name": "ungated: files.length",
           "resultVarId": 9,
           "successResultVarId": 9,
           "resultVarType": "bool",
@@ -98,7 +98,7 @@
           ]
         },
         {
-          "name": "gated: node externalAsset ref",
+          "name": "ungated: externalAssets.length",
           "resultVarId": 10,
           "successResultVarId": 10,
           "resultVarType": "bool",
@@ -107,7 +107,7 @@
           ]
         },
         {
-          "name": "extension emissive pointer still works",
+          "name": "ungated: shape ref",
           "resultVarId": 11,
           "successResultVarId": 11,
           "resultVarType": "bool",
@@ -116,7 +116,7 @@
           ]
         },
         {
-          "name": "extension visibility pointer still works",
+          "name": "ungated: node externalAsset -> file ref chain",
           "resultVarId": 12,
           "successResultVarId": 12,
           "resultVarType": "bool",
@@ -125,7 +125,16 @@
           ]
         },
         {
-          "name": "gated: set node visible errs",
+          "name": "extension emissive pointer still works",
+          "resultVarId": 13,
+          "successResultVarId": 13,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "extension visibility pointer still works",
           "resultVarId": 14,
           "successResultVarId": 14,
           "resultVarType": "bool",
@@ -134,7 +143,7 @@
           ]
         },
         {
-          "name": "gated: set emissiveStrength errs",
+          "name": "gated: set node visible errs",
           "resultVarId": 16,
           "successResultVarId": 16,
           "resultVarType": "bool",
@@ -143,7 +152,7 @@
           ]
         },
         {
-          "name": "gated: set box size errs",
+          "name": "gated: set emissiveStrength errs",
           "resultVarId": 18,
           "successResultVarId": 18,
           "resultVarType": "bool",
@@ -152,9 +161,27 @@
           ]
         },
         {
+          "name": "ungated: set box size",
+          "resultVarId": 20,
+          "successResultVarId": 20,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "ungated: set boundingVolume translation",
+          "resultVarId": 22,
+          "successResultVarId": 22,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
           "name": "gated: interpolate emissiveStrength errs",
-          "resultVarId": 19,
-          "successResultVarId": 19,
+          "resultVarId": 23,
+          "successResultVarId": 23,
           "resultVarType": "bool",
           "expectedResultValue": [
             true

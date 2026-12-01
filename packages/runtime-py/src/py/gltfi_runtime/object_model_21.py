@@ -129,9 +129,12 @@ def resolve_core21_pointer(gltf, resolved: str):
     def ok(v):
         return {"type": typ, "readOnly": ro, "value": v, "isValid": True}
 
-    if not isinstance(gltf, dict) or not core21_active(gltf):
-        return bad()
     k = p[0]
+    if not isinstance(gltf, dict):
+        return bad()
+    # only the promoted core properties are gated on minVersion >= 2.1
+    if k in ("nodeVisible", "emissiveStrength") and not core21_active(gltf):
+        return bad()
     if k == "nodeVisible":
         node = _at(gltf.get("nodes"), p[1])
         if not isinstance(node, dict):
@@ -166,7 +169,8 @@ def resolve_core21_pointer(gltf, resolved: str):
         return bad() if param[3] is None else ok(param[3])
     if k == "length":
         arr = gltf.get(p[1])
-        return ok(len(arr) if isinstance(arr, list) else 0)
+        # absent array: invalid, same as the generic `/x.length` path
+        return ok(len(arr)) if isinstance(arr, list) else bad()
     if k == "ref":
         el = _at(gltf.get(p[1]), p[2])
         return ok(f"/{p[1]}/{p[2]}") if isinstance(el, dict) else bad()
