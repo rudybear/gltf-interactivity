@@ -9,6 +9,7 @@ import math
 import struct
 
 from .kmath import quat_normalize, quat_slerp
+from .object_model_21 import core21_active
 
 _ACCESSOR_COMPONENT_COUNTS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16}
 
@@ -189,6 +190,10 @@ def _build_channel_plan(host: dict, cache: dict, animation: dict, channel: dict)
     target = channel["target"]
     if not isinstance(target.get("path"), str):
         return None
+    # glTF 2.1 `visible` target: STEP, only when minVersion >= 2.1.
+    is_visible = target.get("path") == "visible"
+    if is_visible and not core21_active(host.get("gltf")):
+        return None
     inp = _cached_accessor(host, cache, sampler.get("input"))
     out = _cached_accessor(host, cache, sampler.get("output"))
     if not inp or not out or inp["count"] == 0 or inp["comps"] != 1:
@@ -204,7 +209,7 @@ def _build_channel_plan(host: dict, cache: dict, animation: dict, channel: dict)
         "values": out["data"],
         "width": n // value_count,
         "cubic": cubic,
-        "step": interpolation == "STEP",
+        "step": interpolation == "STEP" or is_visible,
         "path": target["path"],
         "node": target["node"],
         "pointer": f"/nodes/{target['node']}/{target['path']}",
@@ -362,6 +367,13 @@ def apply_animation_at(host: dict, animation_index: int, requested: float, on_ch
         if node is None:
             continue
         sampled = _sample_channel(ch, t)
+        if ch["path"] == "visible":
+            visible = (sampled[0] if sampled else 0) != 0
+            node["visible"] = visible
+            if on_channel_write:
+                on_channel_write(ch["pointer"], visible)
+            wrote_any = True
+            continue
         node[ch["path"]] = sampled
         if on_channel_write:
             on_channel_write(ch["pointer"], sampled)

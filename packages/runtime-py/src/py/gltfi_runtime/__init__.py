@@ -4,7 +4,7 @@
 # sources as tie-breaker oracle wherever Lua's 1-based-table bookkeeping
 # obscured the original shape. See engine.py's header for the module-shape
 # contract the emitted Python code (see @gltfi/emit-py) is written against.
-from . import animation, kmath, m, numeric, pointer, scheduler, state
+from . import animation, kmath, m, numeric, object_model_21, pointer, scheduler, state
 from .engine import Engine, create_engine
 
 __all__ = [
@@ -14,6 +14,7 @@ __all__ = [
     "kmath",
     "numeric",
     "pointer",
+    "object_model_21",
     "animation",
     "scheduler",
     "state",

@@ -187,6 +187,9 @@ local function anim_buildChannelPlan(host, cache, animation, channel)
   local sampler = animation.samplers[channel.sampler + 1]
   local target = channel.target
   if type(target.path) ~= "string" then return nil end
+  -- glTF 2.1 `visible` target: STEP only, only honoured when minVersion >= 2.1.
+  local isVisible = target.path == "visible"
+  if isVisible and not om21_active(host.gltf) then return nil end
   local input = anim_cachedAccessor(host, cache, sampler.input)
   local output = anim_cachedAccessor(host, cache, sampler.output)
   if not input or not output or input.count == 0 or input.comps ~= 1 then return nil end
@@ -201,7 +204,7 @@ local function anim_buildChannelPlan(host, cache, animation, channel)
     values = output.data,
     width = outLen // valueCount,
     cubic = cubic,
-    step = interpolation == "STEP",
+    step = interpolation == "STEP" or isVisible,
     path = target.path,
     node = target.node,
     pointer = "/nodes/" .. math.floor(target.node) .. "/" .. target.path,
@@ -376,8 +379,14 @@ function anim_applyAnimationAt(host, animationIndex, requested, onChannelWrite)
     local node = nodes[channel.node + 1]
     if node then
       local sampled = anim_sampleChannel(channel, t)
-      node[channel.path] = sampled
-      if onChannelWrite then onChannelWrite(channel.pointer, sampled) end
+      if channel.path == "visible" then
+        local visible = (sampled[1] or 0) ~= 0
+        node.visible = visible
+        if onChannelWrite then onChannelWrite(channel.pointer, visible) end
+      else
+        node[channel.path] = sampled
+        if onChannelWrite then onChannelWrite(channel.pointer, sampled) end
+      end
       wroteAny = true
     end
   end

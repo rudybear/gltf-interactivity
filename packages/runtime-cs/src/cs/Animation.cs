@@ -331,6 +331,13 @@ public static class Animation
         {
             return null;
         }
+        // glTF 2.1 `visible` target (STEP only, SCALAR uint8, nonzero = true):
+        // skipped (counted) unless minVersion >= 2.1.
+        var isVisible = path == "visible";
+        if (isVisible && !ObjectModel21.Core21Active(gltf))
+        {
+            return null;
+        }
         var inIdx = JsonUtil.AsIndex(JsonUtil.GetChild(sampler, "input")) ?? -1;
         var outIdx = JsonUtil.AsIndex(JsonUtil.GetChild(sampler, "output")) ?? -1;
         var input = CachedAccessor(gltf, glbBin, cache, inIdx);
@@ -355,7 +362,7 @@ public static class Animation
             Values = output.Data,
             Width = (int)(output.Data.Length / valueCount),
             Cubic = cubic,
-            Step = interpolation == "STEP",
+            Step = interpolation == "STEP" || isVisible,
             Path = path,
             Node = nodeIdx,
             Pointer = $"/nodes/{nodeIdx}/{path}",
@@ -586,7 +593,7 @@ public static class Animation
     // keyframe lookup + interpolation. Mirrors kernel applyAnimationAt.
     public static (double T, bool WroteAny, int SkippedChannels)? ApplyAnimationAt(
         JsonNode? gltf, byte[]? glbBin, int animationIndex, double requested,
-        Action<string, double[]>? onChannelWrite)
+        Action<string, object>? onChannelWrite)
     {
         var animation = ArrayObj(gltf, "animations", animationIndex);
         if (animation == null)
@@ -609,6 +616,14 @@ public static class Animation
                 continue;
             }
             var sampled = SampleChannel(channel, t);
+            if (channel.Path == "visible")
+            {
+                var visible = (sampled.Length > 0 ? sampled[0] : 0.0) != 0.0;
+                node["visible"] = visible;
+                onChannelWrite?.Invoke(channel.Pointer, visible);
+                wroteAny = true;
+                continue;
+            }
             node[channel.Path] = JsonUtil.ToArray(sampled);
             onChannelWrite?.Invoke(channel.Pointer, sampled);
             wroteAny = true;

@@ -286,6 +286,12 @@ public static class Pointer
     // performs that check afterward.
     private static PtrResult ResolvePointerValue(JsonNode? gltf, string resolved)
     {
+        // glTF 2.1 core Object Model pointers (ObjectModel21.cs), gated on minVersion >= 2.1.
+        var core21 = ObjectModel21.ResolveCore21Pointer(gltf, resolved);
+        if (core21 != null)
+        {
+            return new PtrResult(core21.Value, core21.IsValid);
+        }
         var tokens = SplitTokens(resolved);
         JsonNode? current = gltf;
         int? nodeIndex = null;
@@ -935,6 +941,10 @@ public static class Pointer
         {
             return true;
         }
+        if (ObjectModel21.Core21PointerInfo(resolved) is { ReadOnly: true })
+        {
+            return true;
+        }
         var tokens = resolved.Split('/', StringSplitOptions.RemoveEmptyEntries);
         var last = tokens.Length > 0 ? tokens[^1] : "";
         return last.EndsWith(".length") || last == "globalMatrix";
@@ -973,6 +983,12 @@ public static class Pointer
         {
             return false;
         }
+        // glTF 2.1 core pointers: strict declared type, must resolve (gated/missing => invalid).
+        var core21 = ObjectModel21.Core21PointerInfo(resolved);
+        if (core21 != null)
+        {
+            return ResolvePointerValue(gltf, resolved).IsValid && core21.Value.Type == signature;
+        }
         var raw = resolved.Split('/', StringSplitOptions.RemoveEmptyEntries);
         for (var k = 1; k < raw.Length; k++)
         {
@@ -1010,7 +1026,9 @@ public static class Pointer
             {
                 return new PtrResult(DefaultRaw(t), false);
             }
-            return new PtrResult(resolved.EndsWith("majorVersion") ? 2.0 : 0.0, true);
+            // Engine-supported glTF version for this asset: 2.1 only when minVersion >= 2.1.
+            var (verMajor, verMinor) = ObjectModel21.AssetCapabilityVersion(host.Gltf);
+            return new PtrResult(resolved.EndsWith("majorVersion") ? (double)verMajor : (double)verMinor, true);
         }
         var m = ExtEnabledRe.Match(resolved);
         if (m.Success)
@@ -1129,6 +1147,15 @@ public static class Pointer
         if (virt != null)
         {
             return virt.Value;
+        }
+        var core21 = ObjectModel21.ResolveCore21Pointer(host.Gltf, resolved);
+        if (core21 != null)
+        {
+            if (!core21.IsValid || core21.Type != t)
+            {
+                return new PtrResult(DefaultRaw(t), false);
+            }
+            return new PtrResult(core21.Value, true);
         }
         if (t == "ref")
         {

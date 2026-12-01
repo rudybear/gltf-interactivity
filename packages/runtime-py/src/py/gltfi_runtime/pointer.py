@@ -11,6 +11,7 @@ import math
 import re
 
 from .kmath import mat4_compose, mat4_mul
+from .object_model_21 import asset_capability_version, core21_pointer_info, resolve_core21_pointer
 
 _TILDE1 = re.compile("~1")
 _TILDE0 = re.compile("~0")
@@ -172,6 +173,10 @@ def _is_number(v) -> bool:
 
 
 def _resolve_pointer_value(gltf, resolved: str) -> dict:
+    # glTF 2.1 core Object Model pointers (object_model_21.py), gated on minVersion >= 2.1.
+    c21 = resolve_core21_pointer(gltf, resolved)
+    if c21 is not None:
+        return {"value": c21["value"], "isValid": c21["isValid"]}
     tokens = [_decode_token(t) for t in resolved.split("/") if t != ""]
     current = gltf
     node_index = None
@@ -464,6 +469,9 @@ def _default_raw(t: str):
 def _is_read_only_pointer(resolved: str) -> bool:
     if "/extensions/KHR_interactivity/" in resolved:
         return True
+    info = core21_pointer_info(resolved)
+    if info is not None and info[1]:
+        return True
     tokens = [x for x in resolved.split("/") if x]
     last = tokens[-1] if tokens else ""
     return last.endswith(".length") or last == "globalMatrix"
@@ -495,6 +503,9 @@ _OPTIONAL_PARENT_TOKENS = {"pbrMetallicRoughness", "weights", "translation", "ro
 def _can_write_pointer(gltf, resolved: str, signature: str) -> bool:
     if _is_read_only_pointer(resolved):
         return False
+    info = core21_pointer_info(resolved)
+    if info is not None:
+        return _resolve_pointer_value(gltf, resolved)["isValid"] and info[0] == signature
     raw = [x for x in resolved.split("/") if x]
     for k in range(1, len(raw)):
         prefix = "/" + "/".join(raw[:k])
@@ -569,7 +580,8 @@ def _resolve_virtual_pointer(host, resolved: str, t: str):
     if resolved in ("/extensions/KHR_interactivity/asset/majorVersion", "/extensions/KHR_interactivity/asset/minorVersion"):
         if t != "int":
             return {"value": _default_raw(t), "isValid": False}
-        return {"value": 2 if resolved.endswith("majorVersion") else 0, "isValid": True}
+        major, minor = asset_capability_version(host.get("gltf"))
+        return {"value": major if resolved.endswith("majorVersion") else minor, "isValid": True}
     m = _EXT_ENABLED_RE.match(resolved)
     if m:
         if t != "bool":
@@ -641,6 +653,11 @@ def ptr_get(host: dict, pointer: str, args: dict, t: str) -> dict:
     virtual = _resolve_virtual_pointer(host, resolved, t)
     if virtual is not None:
         return virtual
+    c21 = resolve_core21_pointer(host.get("gltf"), resolved)
+    if c21 is not None:
+        if not c21["isValid"] or c21["type"] != t:
+            return {"value": _default_raw(t), "isValid": False}
+        return {"value": c21["value"], "isValid": True}
     if t == "ref":
         return _resolve_pointer_ref(host.get("gltf"), resolved)
     result = _resolve_pointer_value(host.get("gltf"), resolved)

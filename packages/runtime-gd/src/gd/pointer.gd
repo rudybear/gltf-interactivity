@@ -213,7 +213,205 @@ static func _is_number(v) -> bool:
 	return typeof(v) == TYPE_FLOAT or typeof(v) == TYPE_INT
 
 
+# --- glTF 2.1 core Object Model pointers (port of kernel object-model-21.ts) ---
+
+static func parse_gltf_version(text) -> Variant:
+	if typeof(text) != TYPE_STRING:
+		return null
+	var re := RegEx.new()
+	re.compile("^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})$")
+	var m := re.search(text)
+	if m == null:
+		return null
+	return [int(m.get_string(1)), int(m.get_string(2))]
+
+
+static func core21_active(gltf) -> bool:
+	if not (gltf is Dictionary):
+		return false
+	var asset = gltf.get("asset")
+	if not (asset is Dictionary):
+		return false
+	var mn = parse_gltf_version(asset.get("minVersion"))
+	return mn != null and (mn[0] > 2 or (mn[0] == 2 and mn[1] >= 1))
+
+
+# Returns [major, minor] for the asset-version virtual pointers.
+static func asset_capability_version(gltf) -> Array:
+	return [2, 1] if core21_active(gltf) else [2, 0]
+
+
+const _C21_SHAPE_PARAMS := [
+	{"group": "box", "prop": "size", "type": "float3", "def": [1.0, 1.0, 1.0]},
+	{"group": "capsule", "prop": "height", "type": "float", "def": 1.0},
+	{"group": "capsule", "prop": "radiusBottom", "type": "float", "def": 0.5},
+	{"group": "capsule", "prop": "radiusTop", "type": "float", "def": 0.5},
+	{"group": "cylinder", "prop": "height", "type": "float", "def": 2.0},
+	{"group": "cylinder", "prop": "radiusBottom", "type": "float", "def": 0.5},
+	{"group": "cylinder", "prop": "radiusTop", "type": "float", "def": 0.5},
+	{"group": "plane", "prop": "sizeX", "type": "float", "def": null},
+	{"group": "plane", "prop": "sizeZ", "type": "float", "def": null},
+	{"group": "sphere", "prop": "radius", "type": "float", "def": 0.5},
+]
+
+const _C21_BOUNDING := {
+	"translation": {"type": "float3", "def": [0.0, 0.0, 0.0]},
+	"rotation": {"type": "float4", "def": [0.0, 0.0, 0.0, 1.0]},
+	"scale": {"type": "float3", "def": [1.0, 1.0, 1.0]},
+}
+
+
+static func _c21_is_index(s) -> bool:
+	if typeof(s) != TYPE_STRING or s == "":
+		return false
+	for i in range(s.length()):
+		var c: int = s.unicode_at(i)
+		if c < 48 or c > 57:
+			return false
+	return true
+
+
+# Returns null when `resolved` is not a 2.1 core pointer, else a Dictionary
+# {"kind", "type", "readOnly", ...parsed fields}.
+static func _c21_parse(resolved: String) -> Variant:
+	var t := []
+	for tk in resolved.split("/"):
+		if tk != "":
+			t.append(tk)
+	var n: int = t.size()
+	if n == 0:
+		return null
+	var a = t[0]
+	var b = t[1] if n > 1 else ""
+	var c = t[2] if n > 2 else ""
+	var d = t[3] if n > 3 else ""
+	if n == 1:
+		if a == "externalAssets.length" or a == "files.length" or a == "shapes.length":
+			return {"kind": "length", "type": "int", "readOnly": true, "collection": a.substr(0, a.length() - ".length".length())}
+		return null
+	if n == 2 and _c21_is_index(b) and (a == "externalAssets" or a == "files" or a == "shapes"):
+		return {"kind": "ref", "type": "ref", "readOnly": true, "collection": a, "index": int(b)}
+	if a == "nodes" and _c21_is_index(b):
+		if n == 3 and c == "visible":
+			return {"kind": "nodeVisible", "type": "bool", "readOnly": false, "node": int(b)}
+		if n == 3 and c == "externalAsset":
+			return {"kind": "nodeExternalAsset", "type": "ref", "readOnly": true, "node": int(b)}
+		if n == 4 and c == "boundingVolume" and _C21_BOUNDING.has(d):
+			return {"kind": "bounding", "type": _C21_BOUNDING[d]["type"], "readOnly": false, "node": int(b), "prop": d}
+		return null
+	if a == "materials" and _c21_is_index(b) and n == 3 and c == "emissiveStrength":
+		return {"kind": "emissiveStrength", "type": "float", "readOnly": false, "material": int(b)}
+	if a == "externalAssets" and _c21_is_index(b) and n == 3 and c == "file":
+		return {"kind": "externalAssetFile", "type": "ref", "readOnly": true, "index": int(b)}
+	if a == "shapes" and _c21_is_index(b) and n == 4:
+		for p in _C21_SHAPE_PARAMS:
+			if p["group"] == c and p["prop"] == d:
+				return {"kind": "shape", "type": p["type"], "readOnly": false, "shape": int(b), "param": p}
+	return null
+
+
+static func core21_pointer_info(resolved: String) -> Variant:
+	var p = _c21_parse(resolved)
+	if p == null:
+		return null
+	return {"type": p["type"], "readOnly": p["readOnly"]}
+
+
+static func _c21_num_array(v, n: int) -> bool:
+	if not (v is Array) or v.size() != n:
+		return false
+	for x in v:
+		if not (_is_number(x) and not is_nan(x) and not is_inf(x)):
+			return false
+	return true
+
+
+static func _c21_elem(gltf, key: String, index: int):
+	var arr = gltf.get(key)
+	if arr is Array and index >= 0 and index < arr.size() and arr[index] is Dictionary:
+		return arr[index]
+	return null
+
+
+# Returns null when `resolved` is not a 2.1 core pointer; otherwise
+# {"type","readOnly","value","isValid"}.
+static func resolve_core21_pointer(gltf, resolved: String) -> Variant:
+	var p = _c21_parse(resolved)
+	if p == null:
+		return null
+	var typ: String = p["type"]
+	var ro: bool = p["readOnly"]
+	var bad := {"type": typ, "readOnly": ro, "value": null, "isValid": false}
+	if not core21_active(gltf):
+		return bad
+	var ok := func(v): return {"type": typ, "readOnly": ro, "value": v, "isValid": true}
+	match p["kind"]:
+		"nodeVisible":
+			var node = _c21_elem(gltf, "nodes", p["node"])
+			if node == null:
+				return bad
+			var vis = node.get("visible")
+			return ok.call(vis if typeof(vis) == TYPE_BOOL else true)
+		"emissiveStrength":
+			var mat = _c21_elem(gltf, "materials", p["material"])
+			if mat == null:
+				return bad
+			var es = mat.get("emissiveStrength")
+			return ok.call(float(es) if _is_number(es) else 1.0)
+		"bounding":
+			var bnode = _c21_elem(gltf, "nodes", p["node"])
+			var bv = bnode.get("boundingVolume") if bnode != null else null
+			if not (bv is Dictionary):
+				return bad
+			var spec = _C21_BOUNDING[p["prop"]]
+			var raw = bv.get(p["prop"])
+			return ok.call(raw if _c21_num_array(raw, spec["def"].size()) else spec["def"].duplicate())
+		"shape":
+			var shape = _c21_elem(gltf, "shapes", p["shape"])
+			var prm = p["param"]
+			if shape == null or shape.get("type") != prm["group"]:
+				return bad
+			var grp = shape.get(prm["group"])
+			var raw2 = grp.get(prm["prop"]) if grp is Dictionary else null
+			if prm["type"] == "float3":
+				return ok.call(raw2 if _c21_num_array(raw2, 3) else prm["def"].duplicate())
+			if _is_number(raw2):
+				return ok.call(float(raw2))
+			if prm["def"] == null:
+				return bad
+			return ok.call(prm["def"])
+		"length":
+			var arr = gltf.get(p["collection"])
+			return ok.call(arr.size() if arr is Array else 0)
+		"ref":
+			var el = _c21_elem(gltf, p["collection"], p["index"])
+			if el == null:
+				return bad
+			return ok.call("/%s/%d" % [p["collection"], p["index"]])
+		"externalAssetFile":
+			var ea = _c21_elem(gltf, "externalAssets", p["index"])
+			if ea == null:
+				return bad
+			var f = ea.get("file")
+			if not (_is_number(f)) or floor(f) != f or _c21_elem(gltf, "files", int(f)) == null:
+				return bad
+			return ok.call("/files/%d" % int(f))
+		"nodeExternalAsset":
+			var nd = _c21_elem(gltf, "nodes", p["node"])
+			if nd == null:
+				return bad
+			var xa = nd.get("externalAsset")
+			if _is_number(xa) and floor(xa) == xa:
+				return ok.call("/externalAssets/%d" % int(xa))
+			return ok.call("")
+	return bad
+
+
 static func _resolve_pointer_value(gltf, resolved: String) -> Dictionary:
+	# glTF 2.1 core Object Model pointers (gated on asset.minVersion >= 2.1).
+	var core21 = resolve_core21_pointer(gltf, resolved)
+	if core21 != null:
+		return {"value": core21["value"], "isValid": core21["isValid"]}
 	var tokens := []
 	for t in resolved.split("/"):
 		if t != "":
@@ -539,6 +737,9 @@ static func _nan_array(n: int) -> Array:
 static func is_read_only_pointer(resolved: String) -> bool:
 	if resolved.contains("/extensions/KHR_interactivity/"):
 		return true
+	var c21info = core21_pointer_info(resolved)
+	if c21info != null and c21info["readOnly"]:
+		return true
 	var toks := []
 	for tk in resolved.split("/"):
 		if tk != "":
@@ -569,6 +770,9 @@ const _OPTIONAL_PARENT_TOKENS := ["pbrMetallicRoughness", "weights", "translatio
 static func can_write_pointer(gltf, resolved: String, sig: String) -> bool:
 	if is_read_only_pointer(resolved):
 		return false
+	var c21 = core21_pointer_info(resolved)
+	if c21 != null:
+		return _resolve_pointer_value(gltf, resolved)["isValid"] and c21["type"] == sig
 	var raw := []
 	for tk in resolved.split("/"):
 		if tk != "":
@@ -635,7 +839,8 @@ static func _resolve_virtual_pointer(host: Dictionary, resolved: String, t: Stri
 	if resolved == "/extensions/KHR_interactivity/asset/majorVersion" or resolved == "/extensions/KHR_interactivity/asset/minorVersion":
 		if t != "int":
 			return {"value": _default_raw(t), "isValid": false}
-		return {"value": 2 if resolved.ends_with("majorVersion") else 0, "isValid": true}
+		var ver := asset_capability_version(host.get("gltf"))
+		return {"value": ver[0] if resolved.ends_with("majorVersion") else ver[1], "isValid": true}
 
 	var ext_re := RegEx.new()
 	ext_re.compile("^/extensions/KHR_interactivity/asset/extensions/([^/]+)/enabled$")
@@ -724,6 +929,11 @@ static func ptr_get(host: Dictionary, pointer: String, args: Dictionary, t: Stri
 	var virtual = _resolve_virtual_pointer(host, resolved, t)
 	if virtual != null:
 		return virtual
+	var core21 = resolve_core21_pointer(host.get("gltf"), resolved)
+	if core21 != null:
+		if not core21["isValid"] or core21["type"] != t:
+			return {"value": _default_raw(t), "isValid": false}
+		return {"value": core21["value"], "isValid": true}
 	if t == "ref":
 		return _resolve_pointer_ref(host.get("gltf"), resolved)
 	var result = _resolve_pointer_value(host.get("gltf"), resolved)

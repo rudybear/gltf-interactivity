@@ -212,10 +212,33 @@ static func _cached_accessor(host: Dictionary, cache: Dictionary, index):
 	return decoded
 
 
+# glTF 2.1 gating (asset.minVersion >= 2.1); local copy of pointer.gd's
+# core21_active (pointer.gd preloads this file, so it cannot be imported here).
+static func _core21_active(gltf) -> bool:
+	if not (gltf is Dictionary) or not (gltf.get("asset") is Dictionary):
+		return false
+	var txt = gltf["asset"].get("minVersion")
+	if typeof(txt) != TYPE_STRING:
+		return false
+	var re := RegEx.new()
+	re.compile("^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})$")
+	var m := re.search(txt)
+	if m == null:
+		return false
+	var major := int(m.get_string(1))
+	var minor := int(m.get_string(2))
+	return major > 2 or (major == 2 and minor >= 1)
+
+
 # Builds the sampling plan for one channel, or null when its data is unusable
 # (counted in the plan's "skipped").
 static func _build_channel_plan(host: Dictionary, cache: Dictionary, sampler: Dictionary, target: Dictionary):
 	if not (target.get("path") is String):
+		return null
+	# glTF 2.1 `visible` target (STEP only, nonzero = true): only honoured when
+	# the asset's minVersion >= 2.1; skipped otherwise.
+	var is_visible: bool = target["path"] == "visible"
+	if is_visible and not _core21_active(host.get("gltf")):
 		return null
 	var input = _cached_accessor(host, cache, sampler.get("input"))
 	var output = _cached_accessor(host, cache, sampler.get("output"))
@@ -237,7 +260,7 @@ static func _build_channel_plan(host: Dictionary, cache: Dictionary, sampler: Di
 		"values": output["data"],
 		"width": out_len / value_count,
 		"cubic": cubic,
-		"step": interpolation == "STEP",
+		"step": interpolation == "STEP" or is_visible,
 		"path": target["path"],
 		"node": node_index,
 		"pointer": "/nodes/%d/%s" % [node_index, target["path"]],
@@ -431,6 +454,13 @@ static func apply_animation_at(host: Dictionary, animation_index: int, requested
 		if not (node is Dictionary):
 			continue
 		var sampled: Array = _sample_channel(channel, t)
+		if channel["path"] == "visible":
+			var vis: bool = sampled.size() > 0 and sampled[0] != 0
+			node["visible"] = vis
+			if on_channel_write.is_valid():
+				on_channel_write.call(channel["pointer"], vis)
+			wrote_any = true
+			continue
 		node[channel["path"]] = sampled
 		if on_channel_write.is_valid():
 			on_channel_write.call(channel["pointer"], sampled)

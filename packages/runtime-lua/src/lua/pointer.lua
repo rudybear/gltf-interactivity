@@ -212,7 +212,198 @@ end
 
 -- Returns (value, isValid). `value` may be nil (see the "invalid" callers
 -- below, which all treat a nil value as isValid=false regardless).
+-- glTF 2.1 core Object Model pointers: line-for-line port of
+-- packages/kernel/src/object-model-21.ts (gating on asset.minVersion >= 2.1,
+-- defaults, strict types, ref string forms). Globals are prefixed `om21_`.
+
+local function om21_versionPart(s)
+  if s == "0" then return 0 end
+  if #s <= 9 and s:match("^[1-9]%d*$") then return tonumber(s) end
+  return nil
+end
+
+function om21_parseVersion(text)
+  if type(text) ~= "string" then return nil end
+  local a, b = text:match("^(%d+)%.(%d+)$")
+  if not a then return nil end
+  local x, y = om21_versionPart(a), om21_versionPart(b)
+  if x == nil or y == nil then return nil end
+  return x, y
+end
+
+function om21_active(gltf)
+  local asset = type(gltf) == "table" and gltf.asset
+  local x, y = om21_parseVersion(type(asset) == "table" and asset.minVersion or nil)
+  if x == nil then return false end
+  return x > 2 or (x == 2 and y >= 1)
+end
+
+function om21_assetCapabilityVersion(gltf)
+  if om21_active(gltf) then return 2, 1 end
+  return 2, 0
+end
+
+local OM21_SHAPE_PARAMS = {
+  { group = "box", prop = "size", type = "float3", def = { 1, 1, 1 } },
+  { group = "capsule", prop = "height", type = "float", def = 1 },
+  { group = "capsule", prop = "radiusBottom", type = "float", def = 0.5 },
+  { group = "capsule", prop = "radiusTop", type = "float", def = 0.5 },
+  { group = "cylinder", prop = "height", type = "float", def = 2 },
+  { group = "cylinder", prop = "radiusBottom", type = "float", def = 0.5 },
+  { group = "cylinder", prop = "radiusTop", type = "float", def = 0.5 },
+  { group = "plane", prop = "sizeX", type = "float", def = nil },
+  { group = "plane", prop = "sizeZ", type = "float", def = nil },
+  { group = "sphere", prop = "radius", type = "float", def = 0.5 }
+}
+
+local OM21_BOUNDING = {
+  translation = { type = "float3", def = { 0, 0, 0 } },
+  rotation = { type = "float4", def = { 0, 0, 0, 1 } },
+  scale = { type = "float3", def = { 1, 1, 1 } }
+}
+
+local function om21_isIndex(s) return s ~= nil and s:match("^%d+$") ~= nil end
+
+-- Returns a parsed descriptor or nil.
+local function om21_parse(resolved)
+  local t = {}
+  for tok in resolved:gmatch("[^/]+") do t[#t + 1] = tok end
+  local a, b, c, d = t[1], t[2], t[3], t[4]
+  if #t == 1 then
+    if a == "externalAssets.length" or a == "files.length" or a == "shapes.length" then
+      return { kind = "length", collection = a:sub(1, #a - 7) }
+    end
+    return nil
+  end
+  if #t == 2 and om21_isIndex(b) and (a == "externalAssets" or a == "files" or a == "shapes") then
+    return { kind = "ref", collection = a, index = tonumber(b) }
+  end
+  if a == "nodes" and om21_isIndex(b) then
+    if #t == 3 and c == "visible" then return { kind = "nodeVisible", node = tonumber(b) } end
+    if #t == 3 and c == "externalAsset" then return { kind = "nodeExternalAsset", node = tonumber(b) } end
+    if #t == 4 and c == "boundingVolume" and OM21_BOUNDING[d] then
+      return { kind = "bounding", node = tonumber(b), prop = d }
+    end
+    return nil
+  end
+  if a == "materials" and om21_isIndex(b) and #t == 3 and c == "emissiveStrength" then
+    return { kind = "emissiveStrength", material = tonumber(b) }
+  end
+  if a == "externalAssets" and om21_isIndex(b) and #t == 3 and c == "file" then
+    return { kind = "externalAssetFile", index = tonumber(b) }
+  end
+  if a == "shapes" and om21_isIndex(b) and #t == 4 then
+    for _, p in ipairs(OM21_SHAPE_PARAMS) do
+      if p.group == c and p.prop == d then return { kind = "shape", shape = tonumber(b), param = p } end
+    end
+  end
+  return nil
+end
+
+local function om21_infoOf(p)
+  local k = p.kind
+  if k == "nodeVisible" then return "bool", false end
+  if k == "emissiveStrength" then return "float", false end
+  if k == "bounding" then return OM21_BOUNDING[p.prop].type, false end
+  if k == "shape" then return p.param.type, false end
+  if k == "length" then return "int", true end
+  return "ref", true
+end
+
+-- Returns (type, readOnly) or nil when `resolved` is not a 2.1 core pointer.
+function om21_pointerInfo(resolved)
+  local p = om21_parse(resolved)
+  if not p then return nil end
+  return om21_infoOf(p)
+end
+
+local function om21_isNumberArray(v, n)
+  if type(v) ~= "table" or #v ~= n then return false end
+  for i = 1, n do
+    local x = v[i]
+    if type(x) ~= "number" or x ~= x or x == math.huge or x == -math.huge then return false end
+  end
+  return true
+end
+
+local function om21_copy(arr)
+  local out = {}
+  for i = 1, #arr do out[i] = arr[i] end
+  return out
+end
+
+local function om21_obj(v) return type(v) == "table" and v or nil end
+
+-- Returns (type, readOnly, value, isValid), or nil when not a 2.1 pointer.
+function om21_resolve(gltf, resolved)
+  local p = om21_parse(resolved)
+  if not p then return nil end
+  local ty, ro = om21_infoOf(p)
+  local function bad() return ty, ro, nil, false end
+  local function ok(v) return ty, ro, v, true end
+  if type(gltf) ~= "table" or not om21_active(gltf) then return bad() end
+  local k = p.kind
+  if k == "nodeVisible" then
+    local node = om21_obj(gltf.nodes and gltf.nodes[p.node + 1])
+    if not node then return bad() end
+    if type(node.visible) == "boolean" then return ok(node.visible) end
+    return ok(true)
+  elseif k == "emissiveStrength" then
+    local mat = om21_obj(gltf.materials and gltf.materials[p.material + 1])
+    if not mat then return bad() end
+    if type(mat.emissiveStrength) == "number" then return ok(mat.emissiveStrength) end
+    return ok(1)
+  elseif k == "bounding" then
+    local node = om21_obj(gltf.nodes and gltf.nodes[p.node + 1])
+    local bv = node and om21_obj(node.boundingVolume)
+    if not bv then return bad() end
+    local spec = OM21_BOUNDING[p.prop]
+    local raw = bv[p.prop]
+    if om21_isNumberArray(raw, #spec.def) then return ok(raw) end
+    return ok(om21_copy(spec.def))
+  elseif k == "shape" then
+    local shape = om21_obj(gltf.shapes and gltf.shapes[p.shape + 1])
+    if not shape or shape.type ~= p.param.group then return bad() end
+    local grp = om21_obj(shape[p.param.group])
+    local raw = grp and grp[p.param.prop]
+    if p.param.type == "float3" then
+      if om21_isNumberArray(raw, 3) then return ok(raw) end
+      return ok(om21_copy(p.param.def))
+    end
+    if type(raw) == "number" then return ok(raw) end
+    if p.param.def == nil then return bad() end
+    return ok(p.param.def)
+  elseif k == "length" then
+    local arr = gltf[p.collection]
+    if type(arr) == "table" then return ok(#arr) end
+    return ok(0)
+  elseif k == "ref" then
+    local arr = gltf[p.collection]
+    local el = type(arr) == "table" and arr[p.index + 1]
+    if type(el) == "table" then return ok("/" .. p.collection .. "/" .. p.index) end
+    return bad()
+  elseif k == "externalAssetFile" then
+    local el = om21_obj(gltf.externalAssets and gltf.externalAssets[p.index + 1])
+    local f = el and el.file
+    if not el or type(f) ~= "number" or f ~= math.floor(f) or not (gltf.files and gltf.files[f + 1]) then
+      return bad()
+    end
+    return ok("/files/" .. math.floor(f))
+  elseif k == "nodeExternalAsset" then
+    local node = om21_obj(gltf.nodes and gltf.nodes[p.node + 1])
+    if not node then return bad() end
+    local ea = node.externalAsset
+    if type(ea) == "number" and ea == math.floor(ea) then return ok("/externalAssets/" .. math.floor(ea)) end
+    return ok("")
+  end
+  return bad()
+end
+
 local function ptr_resolvePointerValue(gltf, resolved)
+  do
+    local ty21, _, v21, valid21 = om21_resolve(gltf, resolved)
+    if ty21 ~= nil then return v21, valid21 end
+  end
   local tokens = ptr_splitTokens(resolved)
   local current = gltf
   local nodeIndex = nil
@@ -536,6 +727,8 @@ end
 -- Mirrors kernel pointer-write.ts (isReadOnlyPointer / propertyAcceptsSignature
 -- / canWritePointer): spec pointer/set + pointer/interpolate step 4.
 local function ptr_isReadOnlyPointer(resolved)
+  local ty21, ro21 = om21_pointerInfo(resolved)
+  if ty21 ~= nil and ro21 then return true end
   if resolved:find("/extensions/KHR_interactivity/", 1, true) then return true end
   local last = ""
   for tok in resolved:gmatch("[^/]+") do last = tok end
@@ -562,6 +755,12 @@ local PTR_OPTIONAL_PARENT = {
 
 local function ptr_canWritePointer(gltf, resolved, sig)
   if ptr_isReadOnlyPointer(resolved) then return false end
+  -- glTF 2.1 core pointers: strict declared type, must resolve (gating).
+  local ty21 = om21_pointerInfo(resolved)
+  if ty21 ~= nil then
+    local _, _, _, valid21 = om21_resolve(gltf, resolved)
+    return valid21 and ty21 == sig
+  end
   local raw = {}
   for tok in resolved:gmatch("[^/]+") do raw[#raw + 1] = tok end
   for k = 1, #raw - 1 do
@@ -635,8 +834,9 @@ local function ptr_resolveVirtualPointer(host, resolved, t)
   end
   if resolved == "/extensions/KHR_interactivity/asset/majorVersion" or resolved == "/extensions/KHR_interactivity/asset/minorVersion" then
     if t ~= "int" then return ptr_defaultRaw(t), false end
-    if resolved:match("majorVersion$") then return 2, true end
-    return 0, true
+    local major, minor = om21_assetCapabilityVersion(host.gltf)
+    if resolved:match("majorVersion$") then return major, true end
+    return minor, true
   end
   local extName = resolved:match("^/extensions/KHR_interactivity/asset/extensions/([^/]+)/enabled$")
   if extName then
@@ -722,6 +922,13 @@ function ptr_ptrGet(host, pointer, args, t)
   local vv, vIsValid = ptr_resolveVirtualPointer(host, resolved, t)
   if vv ~= nil then
     return vv, vIsValid
+  end
+  do
+    local ty21, _, v21, valid21 = om21_resolve(host.gltf, resolved)
+    if ty21 ~= nil then
+      if not valid21 or ty21 ~= t then return ptr_defaultRaw(t), false end
+      return v21, true
+    end
   end
   if t == "ref" then
     return ptr_resolvePointerRef(host.gltf, resolved)
