@@ -5,6 +5,7 @@ import {
   applyAnimationAt as kernelApplyAnimationAt,
   applyBinary,
   applyUnary,
+  assetCapabilityVersion,
   boolValue,
   broadcast,
   cloneValue,
@@ -31,6 +32,7 @@ import {
   normalizeVec3,
   parseScalar,
   parsePointerTemplate,
+  resolveCore21Pointer,
   quatAngleBetween,
   quatFromAxisAngle,
   quatFromDirections,
@@ -1371,6 +1373,12 @@ function findMeshNodeIndex(data: any, startIndex: number): number | null {
 }
 
 function resolvePointerValue(data: any, pointer: string): { value: any; isValid: boolean } {
+  // glTF 2.1 core Object Model pointers (kernel object-model-21.ts), gated on
+  // asset.minVersion >= 2.1.
+  const core21 = resolveCore21Pointer(data, pointer);
+  if (core21) {
+    return { value: core21.value, isValid: core21.isValid };
+  }
   const tokens = pointer.split("/").filter(Boolean).map(decodePointerToken);
   let current: any = data;
   let nodeIndex: number | null = null;
@@ -1696,7 +1704,10 @@ function resolveVirtualPointer(runtime: RuntimeGraph, resolved: string, signatur
     if (signature !== "int") {
       return { value: defaultValue(signature), isValid: false };
     }
-    return { value: intValue([resolved.endsWith("majorVersion") ? 2 : 0]), isValid: true };
+    // Engine-supported glTF version for this asset: 2.1 only when the asset
+    // activates 2.1 features (minVersion >= 2.1), else 2.0.
+    const version = assetCapabilityVersion(runtime.gltf);
+    return { value: intValue([resolved.endsWith("majorVersion") ? version.major : version.minor]), isValid: true };
   }
   const extMatch = resolved.match(/^\/extensions\/KHR_interactivity\/asset\/extensions\/([^/]+)\/enabled$/);
   if (extMatch) {
@@ -1925,6 +1936,17 @@ function handlePointerGet(runtime: RuntimeGraph, nodeId: number, stack: Set<stri
   const virtual = resolveVirtualPointer(runtime, resolved, signature);
   if (virtual) {
     return virtual;
+  }
+  const core21 = resolveCore21Pointer(runtime.gltf, resolved);
+  if (core21) {
+    if (!core21.isValid || core21.type !== signature) {
+      return { value: defaultValue(signature), isValid: false };
+    }
+    if (core21.type === "ref") {
+      return { value: { type: "ref", data: [String(core21.value)] } as Value, isValid: true };
+    }
+    const raw = Array.isArray(core21.value) ? core21.value : [core21.value];
+    return { value: toValue(signature, raw as Array<number | boolean>), isValid: true };
   }
   if (signature === "ref") {
     return resolvePointerRef(runtime.gltf, resolved);

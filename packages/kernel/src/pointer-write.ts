@@ -8,6 +8,7 @@
 // Object Model type of the resolved property does not match the type T, or if
 // the property is not mutable, activate the `err` output flow".
 // Environment-neutral (no node/DOM imports).
+import { core21PointerInfo } from "./object-model-21.js";
 
 // Properties no graph may write: every KHR_interactivity virtual pointer
 // (asset capabilities, limits, activeCamera, animation state, delay/event
@@ -16,6 +17,9 @@
 // `globalMatrix`.
 export function isReadOnlyPointer(resolved: string): boolean {
   if (resolved.includes("/extensions/KHR_interactivity/")) {
+    return true;
+  }
+  if (core21PointerInfo(resolved)?.readOnly) {
     return true;
   }
   const tokens = resolved.split("/").filter(Boolean);
@@ -66,6 +70,13 @@ export function canWritePointer(
 ): boolean {
   if (isReadOnlyPointer(resolved)) {
     return false;
+  }
+  // glTF 2.1 core pointers (object-model-21.ts): strict declared type; the
+  // resolver already reports isValid=false for gated (minVersion < 2.1) or
+  // missing targets.
+  const core21 = core21PointerInfo(resolved);
+  if (core21) {
+    return resolve(resolved).isValid && core21.type === signature;
   }
   const raw = resolved.split("/").filter(Boolean);
   // Every collection element / container above the target must exist

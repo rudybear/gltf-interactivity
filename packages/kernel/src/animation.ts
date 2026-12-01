@@ -8,6 +8,7 @@
 // optional DataView over the GLB binary chunk, both handed in explicitly
 // (no dependency on a "runtime" or "engine" shape).
 import { quatNormalize, quatSlerp } from "./math.js";
+import { core21Active } from "./object-model-21.js";
 
 export type AccessorHost = {
   gltf: any;
@@ -239,6 +240,12 @@ function buildChannelPlan(host: AccessorHost, cache: DocCache, animation: any, c
   if (typeof target.path !== "string") {
     return null;
   }
+  // glTF 2.1 `visible` target (STEP only, SCALAR uint8, nonzero = true): only
+  // honoured when the asset's minVersion >= 2.1; skipped (counted) otherwise.
+  const isVisible = target.path === "visible";
+  if (isVisible && !core21Active(host.gltf)) {
+    return null;
+  }
   const input = cachedAccessor(host, cache, sampler.input);
   const output = cachedAccessor(host, cache, sampler.output);
   if (!input || !output || input.count === 0 || input.comps !== 1) {
@@ -258,7 +265,7 @@ function buildChannelPlan(host: AccessorHost, cache: DocCache, animation: any, c
     values: output.data,
     width: output.data.length / valueCount,
     cubic,
-    step: interpolation === "STEP",
+    step: interpolation === "STEP" || isVisible,
     path: target.path,
     node: target.node,
     pointer: `/nodes/${target.node}/${target.path}`,
@@ -439,7 +446,7 @@ export function applyAnimationAt(
   host: AccessorHost,
   animationIndex: number,
   requested: number,
-  onChannelWrite?: (pointer: string, value: number[]) => void
+  onChannelWrite?: (pointer: string, value: number[] | boolean) => void
 ): ApplyAnimationResult | null {
   const animation = host.gltf?.animations?.[animationIndex];
   if (!animation) {
@@ -458,6 +465,14 @@ export function applyAnimationAt(
       continue;
     }
     const sampled = sampleChannel(channel, t);
+    if (channel.path === "visible") {
+      // Same path as pointer/set on `/nodes/{}/visible`: a real boolean.
+      const visible = (sampled[0] ?? 0) !== 0;
+      node.visible = visible;
+      onChannelWrite?.(channel.pointer, visible);
+      wroteAny = true;
+      continue;
+    }
     node[channel.path] = sampled;
     onChannelWrite?.(channel.pointer, sampled);
     wroteAny = true;

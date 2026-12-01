@@ -8,7 +8,7 @@
 // KHR_interactivity host-fed / runtime virtual pointers (asset capabilities,
 // extension-enabled flags, runtime limits, active camera pose, animation
 // control state, delay/event reference validity).
-import { canWritePointer, defaultValue, getAnimationTimeRange, isReadOnlyPointer, mat4Compose, mat4Mul, readActiveCameraPointer } from "@gltfi/kernel";
+import { assetCapabilityVersion, canWritePointer, defaultValue, getAnimationTimeRange, isReadOnlyPointer, mat4Compose, mat4Mul, readActiveCameraPointer, resolveCore21Pointer } from "@gltfi/kernel";
 import type { ActiveCameraProjection } from "@gltfi/kernel";
 import type { ValueType } from "@gltfi/kernel";
 
@@ -196,6 +196,12 @@ function resolveWeightsLength(gltf: any, nodeIndex: number | null, meshIndex: nu
 }
 
 function resolvePointerValue(gltf: any, resolved: string): { value: any; isValid: boolean } {
+  // glTF 2.1 core Object Model pointers (kernel object-model-21.ts), gated on
+  // asset.minVersion >= 2.1.
+  const core21 = resolveCore21Pointer(gltf, resolved);
+  if (core21) {
+    return { value: core21.value, isValid: core21.isValid };
+  }
   const tokens = resolved.split("/").filter(Boolean).map(decodeToken);
   let current: any = gltf;
   let nodeIndex: number | null = null;
@@ -504,7 +510,9 @@ function resolveVirtualPointer(host: PointerHost, resolved: string, type: ValueT
     if (type !== "int") {
       return { value: defaultRaw(type), isValid: false };
     }
-    return { value: resolved.endsWith("majorVersion") ? 2 : 0, isValid: true };
+    // Engine-supported glTF version for this asset: 2.1 only when minVersion >= 2.1.
+    const version = assetCapabilityVersion(host.gltf);
+    return { value: resolved.endsWith("majorVersion") ? version.major : version.minor, isValid: true };
   }
   const extMatch = resolved.match(/^\/extensions\/KHR_interactivity\/asset\/extensions\/([^/]+)\/enabled$/);
   if (extMatch) {
@@ -594,6 +602,13 @@ export function ptrGet(host: PointerHost, pointer: string, args: Record<string, 
   const virtual = resolveVirtualPointer(host, resolved, type);
   if (virtual) {
     return virtual;
+  }
+  const core21 = resolveCore21Pointer(host.gltf, resolved);
+  if (core21) {
+    if (!core21.isValid || core21.type !== type) {
+      return { value: defaultRaw(type), isValid: false };
+    }
+    return { value: core21.value, isValid: true };
   }
   if (type === "ref") {
     return resolvePointerRef(host.gltf, resolved);

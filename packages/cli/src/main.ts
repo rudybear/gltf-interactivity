@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
 import { checkModule, exportGraph, importGraph, type Graph as IrGraph, type IRModule } from "@gltfi/ir";
 import { emitModule, EmitError } from "@gltfi/emit-ts";
-import { compareDeclarations, equivalentGraphs, validateGraph, type VGraph } from "@gltfi/verify";
+import { compareDeclarations, equivalentGraphs, validateGraph, validateGraphPointers, type VGraph } from "@gltfi/verify";
 import { extensionsNeededByGraph, parseContainer, spliceGraph, writeContainer, writeGlb, type Container, type GltfJson, type SpliceReport } from "@gltfi/gltf";
 import { createRuntime, type Graph as RuntimeGraph } from "@gltfi/runtime";
 import { langFromPath, loadLang, LANG_IDS, type LangEmitResult, type LangId } from "./lang.js";
@@ -297,6 +297,14 @@ async function cmdApply(argv: string[]): Promise<void> {
   // --- validate: OK — build the full report before any write. ---
   const assetBytes = new Uint8Array(fs.readFileSync(assetPath));
   const container = parseContainer(assetBytes);
+  // glTF 2.1 Object Model pointers: gating warning (minVersion < 2.1) and
+  // type-mismatch errors, now that the asset is known.
+  const pointerDiags = validateGraphPointers(newGraph, container.json);
+  printDiagnostics(pointerDiags);
+  if (pointerDiags.some((d) => d.severity === "error")) {
+    process.exitCode = 1;
+    return;
+  }
   const oldGraphRaw = tryExtractGraph(container.json, graphIndex);
 
   const lines: string[] = [];

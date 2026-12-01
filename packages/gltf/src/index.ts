@@ -1,4 +1,5 @@
 export * from "./container.js";
+import { minVersionAtLeast } from "./version.js";
 
 export type GltfJson = {
   asset: {
@@ -262,8 +263,14 @@ export type RenderNode = {
   baseMatrix?: Float32Array<ArrayBufferLike>;
   usesMatrix: boolean;
   animatedTrs: boolean;
+  // Effective visibility = coreVisible && extVisible (glTF 2.1 core `visible`,
+  // only honoured when minVersion >= 2.1, AND KHR_node_visibility).
   visible: boolean;
   baseVisible: boolean;
+  coreVisible: boolean;
+  baseCoreVisible: boolean;
+  extVisible: boolean;
+  baseExtVisible: boolean;
   selectable: boolean;
   baseSelectable: boolean;
   hoverable: boolean;
@@ -705,6 +712,8 @@ export function applyAnimationFrame(scene: RenderScene, time: number, animationI
     node.translation = [...node.baseTranslation];
     node.rotation = [...node.baseRotation];
     node.scale = [...node.baseScale];
+    node.coreVisible = node.baseCoreVisible;
+    node.extVisible = node.baseExtVisible;
     node.visible = node.baseVisible;
     node.selectable = node.baseSelectable;
     node.hoverable = node.baseHoverable;
@@ -1263,6 +1272,7 @@ function alphaModeToId(mode?: "OPAQUE" | "MASK" | "BLEND"): number {
 
 function buildNodes(json: GltfJson): RenderNode[] {
   const nodes = json.nodes ?? [];
+  const core21 = minVersionAtLeast(json, "2.1");
   return nodes.map((node) => {
     const matrix = node.matrix ? new Float32Array(node.matrix) : undefined;
     const hasMatrix = Boolean(matrix);
@@ -1276,6 +1286,7 @@ function buildNodes(json: GltfJson): RenderNode[] {
     const translation = baseTransform.translation;
     const rotation = baseTransform.rotation;
     const scale = baseTransform.scale;
+    const coreVisible = core21 && typeof (node as { visible?: unknown }).visible === "boolean" ? (node as { visible: boolean }).visible : true;
     const visibilityExt = (node.extensions as { KHR_node_visibility?: { visible?: boolean } } | undefined)?.KHR_node_visibility;
     const selectableExt = (node.extensions as { KHR_node_selectability?: { selectable?: boolean } } | undefined)?.KHR_node_selectability;
     const hoverableExt = (node.extensions as { KHR_node_hoverability?: { hoverable?: boolean } } | undefined)?.KHR_node_hoverability;
@@ -1295,8 +1306,12 @@ function buildNodes(json: GltfJson): RenderNode[] {
       baseMatrix: matrix ? new Float32Array(matrix) : undefined,
       usesMatrix: hasMatrix,
       animatedTrs: false,
-      visible: visibilityExt?.visible ?? true,
-      baseVisible: visibilityExt?.visible ?? true,
+      visible: (visibilityExt?.visible ?? true) && coreVisible,
+      baseVisible: (visibilityExt?.visible ?? true) && coreVisible,
+      coreVisible,
+      baseCoreVisible: coreVisible,
+      extVisible: visibilityExt?.visible ?? true,
+      baseExtVisible: visibilityExt?.visible ?? true,
       selectable: selectableExt?.selectable ?? true,
       baseSelectable: selectableExt?.selectable ?? true,
       hoverable: hoverableExt?.hoverable ?? true,
@@ -1519,7 +1534,15 @@ function resetMaterialTransforms(scene: RenderScene) {
 
 function applyNodePointerValue(node: RenderNode, tokens: string[], value: number[]): boolean {
   if (tokens[2] === "extensions" && tokens[3] === "KHR_node_visibility" && tokens[4] === "visible") {
-    node.visible = Boolean(value[0]);
+    node.extVisible = Boolean(value[0]);
+    node.visible = node.coreVisible && node.extVisible;
+    return true;
+  }
+  // glTF 2.1 core `visible` (pointer/set and the animation `visible` target
+  // both arrive here); same effective-visibility path as the extension.
+  if (tokens[2] === "visible" && tokens.length === 3) {
+    node.coreVisible = Boolean(value[0]);
+    node.visible = node.coreVisible && node.extVisible;
     return true;
   }
   if (tokens[2] === "extensions" && tokens[3] === "KHR_node_selectability" && tokens[4] === "selectable") {

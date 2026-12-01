@@ -22,6 +22,7 @@ import { formatPointerTemplate, parsePointerTemplate, type Diagnostic } from "@g
 export type { Diagnostic } from "@gltfi/ir";
 export { InteractivityValidationError, isInteractivityValidationError, assertValidExtension, assertValidGraph } from "@gltfi/kernel";
 export type { ExtensionValidation, GraphValidation, ValidationDiagnostic, ValidationOutcome } from "@gltfi/kernel";
+export { validateGraphPointers } from "@gltfi/kernel";
 
 // Structurally compatible with @gltfi/ir's Graph/GraphNode/GraphJson types
 // (and hence with @gltfi/runtime's Graph) — kept as a local, minimal shape
