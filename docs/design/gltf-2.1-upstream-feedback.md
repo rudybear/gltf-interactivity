@@ -3,8 +3,9 @@
 Issue drafts for KhronosGroup/glTF `draft-2.1`, collected while implementing the draft at
 commit `895b1e2` across six codebases (gltf-interactivity TS/Lua/Python/C#/GDScript runtimes,
 @gltfi/three-adapter, gltf-webgpu, Lux C++/Rust/Python/WebGPU loaders, glTFWorldModel
-exporter, VS Code extension). Nothing here has been filed; filing needs the repository
-owner's approval.
+exporter, VS Code extension). Filed with the repository owner's approval (see below).
+
+**Filed 2026-12-02** (grouped by topic): A1–A3 → KhronosGroup/glTF#2740; A4–A5 → #2741; B1–B2 → #2742; E2 + A6 → #2743 (interactivity part overlaps open PR #2733); F1–F2 → #2744; G1 → #2745. H1 not filed (audio extension is outside this repository's 2.1 draft). A1 is a known gap: #2721 explicitly left schema updates out.
 
 **Verified 2026-12-01** against the spec text at `895b1e2` (still the branch head that day).
 Line numbers: `S` = `specification/2.1/Specification.adoc`, `OM` =
