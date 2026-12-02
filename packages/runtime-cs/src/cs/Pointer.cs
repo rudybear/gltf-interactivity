@@ -1026,7 +1026,7 @@ public static class Pointer
             {
                 return new PtrResult(DefaultRaw(t), false);
             }
-            // Engine-supported glTF version for this asset: 2.1 only when minVersion >= 2.1.
+            // Engine-supported glTF version for this asset: min(asset.version, 2.1) per the spec.
             var (verMajor, verMinor) = ObjectModel21.AssetCapabilityVersion(host.Gltf);
             return new PtrResult(resolved.EndsWith("majorVersion") ? (double)verMajor : (double)verMinor, true);
         }

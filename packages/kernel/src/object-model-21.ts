@@ -58,11 +58,15 @@ export function core21Active(gltf: any): boolean {
 }
 
 // Value of the `/extensions/KHR_interactivity/asset/{majorVersion,minorVersion}`
-// virtual pointers: the glTF version this engine reports supporting for THIS
-// asset -- 2.1 only when the asset activates 2.1 features (minVersion >= 2.1),
-// otherwise 2.0 (the corpus' AssetCapabilities test expects 2/0).
+// virtual pointers. KHR_interactivity "Asset Capabilities": the value is the
+// minimum of the asset's glTF `version` and the maximum version this
+// implementation supports (2.1). Absent/unparseable/below-2.0 `version` -> 2.0.
 export function assetCapabilityVersion(gltf: any): { major: number; minor: number } {
-  return core21Active(gltf) ? { major: 2, minor: 1 } : { major: 2, minor: 0 };
+  const v = parseGltfVersion(gltf?.asset?.version);
+  if (v !== null && (v[0] > 2 || (v[0] === 2 && v[1] >= 1))) {
+    return { major: 2, minor: 1 };
+  }
+  return { major: 2, minor: 0 };
 }
 
 type ShapeParam = { group: string; prop: string; type: Core21Type; def: number[] | number | null };

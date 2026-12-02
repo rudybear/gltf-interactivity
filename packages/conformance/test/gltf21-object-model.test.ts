@@ -87,9 +87,16 @@ describe("glTF 2.1 core pointers (kernel)", () => {
     expect(core21PointerInfo("/nodes/3/translation")).toBeNull();
   });
 
-  it("asset version pointers follow the active 2.1 features", () => {
+  it("asset version pointers are min(asset.version, 2.1)", () => {
     expect(assetCapabilityVersion(doc({ version: "2.1", minVersion: "2.1" }))).toEqual({ major: 2, minor: 1 });
-    expect(assetCapabilityVersion(doc({ version: "2.1" }))).toEqual({ major: 2, minor: 0 });
+    expect(assetCapabilityVersion(doc({ version: "2.1" }))).toEqual({ major: 2, minor: 1 });
+    expect(assetCapabilityVersion(doc({ version: "2.1", minVersion: "2.0" }))).toEqual({ major: 2, minor: 1 });
+    expect(assetCapabilityVersion(doc({ version: "2.0" }))).toEqual({ major: 2, minor: 0 });
+    expect(assetCapabilityVersion(doc({ version: "2.0", minVersion: "2.1" }))).toEqual({ major: 2, minor: 0 });
+    expect(assetCapabilityVersion(doc({ version: "2.5" }))).toEqual({ major: 2, minor: 1 });
+    expect(assetCapabilityVersion(doc({ version: "3.0" }))).toEqual({ major: 2, minor: 1 });
+    expect(assetCapabilityVersion(doc({ version: "1.0" }))).toEqual({ major: 2, minor: 0 });
+    expect(assetCapabilityVersion(doc({ version: "bogus" }))).toEqual({ major: 2, minor: 0 });
     expect(assetCapabilityVersion({})).toEqual({ major: 2, minor: 0 });
   });
 

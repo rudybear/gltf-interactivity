@@ -322,12 +322,13 @@ function setsGraph() {
 
 // Without minVersion >= 2.1 only the promoted core properties (`visible`,
 // `emissiveStrength`) are gated; the structural 2.1 pointers (boundingVolume,
-// shapes, files, externalAssets) resolve whenever the JSON exists.
+// shapes, files, externalAssets) resolve whenever the JSON exists. The asset
+// version pointers are min(asset.version, 2.1), independent of minVersion.
 function gatingGraph(expectMinor) {
   return makeGraph((g) => {
     const I = (v) => g.lit("int", v);
     g.checkGet("asset/majorVersion", "/extensions/KHR_interactivity/asset/majorVersion", "int", { valid: true, value: 2 });
-    g.checkGet("asset/minorVersion is 0", "/extensions/KHR_interactivity/asset/minorVersion", "int", { valid: true, value: expectMinor });
+    g.checkGet(`asset/minorVersion is ${expectMinor}`, "/extensions/KHR_interactivity/asset/minorVersion", "int", { valid: true, value: expectMinor });
     g.checkGet("gated: node visible", "/nodes/[nodeIndex]/visible", "bool", { valid: false }, { nodeIndex: I(1) });
     g.checkGet("gated: emissiveStrength", "/materials/[m]/emissiveStrength", "float", { valid: false }, { m: I(1) });
     g.checkGet("ungated: boundingVolume translation", "/nodes/[nodeIndex]/boundingVolume/translation", "float3", { valid: true, value: [1, 2, 3] }, { nodeIndex: I(2) });
@@ -442,7 +443,7 @@ const SUITE = [
   { name: "pointers_get", ...pointerAsset(A21, getsGraph()) },
   { name: "pointers_set", ...pointerAsset(A21, setsGraph()) },
   { name: "gating_minversion_20", ...pointerAsset({ version: "2.0" }, gatingGraph(0)) },
-  { name: "gating_version_21_without_minversion", ...pointerAsset({ version: "2.1" }, gatingGraph(0)) },
+  { name: "gating_version_21_without_minversion", ...pointerAsset({ version: "2.1" }, gatingGraph(1)) },
   { name: "absent_array_length", ...pointerAsset(A21, absentLengthGraph(), { shapes: undefined, files: undefined, externalAssets: undefined, nodes: [{}], scenes: [{ nodes: [0] }], materials: undefined }) },
   { name: "animation_visible", ...animationAsset(A21, true) },
   { name: "animation_visible_gated", ...animationAsset({ version: "2.0" }, false) }

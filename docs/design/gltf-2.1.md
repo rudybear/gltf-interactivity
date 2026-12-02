@@ -158,13 +158,13 @@ reach `applyInteractivityPointer` with the same pointer string). To be raised up
 
 ### KHR_interactivity `asset/majorVersion|minorVersion`
 
-The corpus text and the spec summary define them as "the engine's supported spec version",
-not the asset's `asset.version`. Decision: they report the glTF version this engine supports
-**for this asset**: `2/1` when 2.1 features are active (`minVersion >= 2.1`), else `2/0` (the
-corpus' `AssetCapabilities_GetTests` still expects 2/0 for its 2.0 assets). Same code path in
-all runtimes (`assetCapabilityVersion`). Ambiguity: a graph cannot tell "engine supports 2.1"
-from "asset opted in"; if upstream clarifies that the pointers are asset-independent the
-change is one function.
+KHR_interactivity "Asset Capabilities" says the manifested version MUST be the minimum of the
+glTF asset version in the JSON and the maximum glTF version the implementation supports. We
+support up to 2.1, so the pointers report `min(asset.version, 2.1)`: `2/1` for `version` >= 2.1
+(regardless of `minVersion`), `2/0` for `"2.0"`, and `2/0` when `version` is absent,
+unparseable or below 2.0. `minVersion` plays no part (it only gates `visible` /
+`emissiveStrength`, via `core21Active`). The corpus' `AssetCapabilities_GetTests` (version
+"2.0") still expects 2/0. Same code path in all runtimes (`assetCapabilityVersion`).
 
 ### Animation
 

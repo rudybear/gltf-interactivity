@@ -238,7 +238,13 @@ static func core21_active(gltf) -> bool:
 
 # Returns [major, minor] for the asset-version virtual pointers.
 static func asset_capability_version(gltf) -> Array:
-	return [2, 1] if core21_active(gltf) else [2, 0]
+	# min(asset.version, 2.1); absent/unparseable/below 2.0 -> 2.0.
+	if not (gltf is Dictionary) or not (gltf.get("asset") is Dictionary):
+		return [2, 0]
+	var v = parse_gltf_version(gltf["asset"].get("version"))
+	if v != null and (v[0] > 2 or (v[0] == 2 and v[1] >= 1)):
+		return [2, 1]
+	return [2, 0]
 
 
 const _C21_SHAPE_PARAMS := [

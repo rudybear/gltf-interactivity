@@ -238,8 +238,11 @@ function om21_active(gltf)
   return x > 2 or (x == 2 and y >= 1)
 end
 
+-- min(asset.version, 2.1); absent/unparseable/below 2.0 -> 2.0.
 function om21_assetCapabilityVersion(gltf)
-  if om21_active(gltf) then return 2, 1 end
+  local asset = type(gltf) == "table" and gltf.asset
+  local x, y = om21_parseVersion(type(asset) == "table" and asset.version or nil)
+  if x ~= nil and (x > 2 or (x == 2 and y >= 1)) then return 2, 1 end
   return 2, 0
 end
 

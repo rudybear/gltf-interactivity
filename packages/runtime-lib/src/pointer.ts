@@ -510,7 +510,7 @@ function resolveVirtualPointer(host: PointerHost, resolved: string, type: ValueT
     if (type !== "int") {
       return { value: defaultRaw(type), isValid: false };
     }
-    // Engine-supported glTF version for this asset: 2.1 only when minVersion >= 2.1.
+    // Engine-supported glTF version for this asset: min(asset.version, 2.1) per the spec.
     const version = assetCapabilityVersion(host.gltf);
     return { value: resolved.endsWith("majorVersion") ? version.major : version.minor, isValid: true };
   }

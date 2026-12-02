@@ -40,7 +40,12 @@ public static class ObjectModel21
         return min != null && (min.Value.Major > 2 || (min.Value.Major == 2 && min.Value.Minor >= 1));
     }
 
-    public static (int Major, int Minor) AssetCapabilityVersion(JsonNode? gltf) => Core21Active(gltf) ? (2, 1) : (2, 0);
+    // min(asset.version, 2.1); absent/unparseable/below 2.0 -> 2.0.
+    public static (int Major, int Minor) AssetCapabilityVersion(JsonNode? gltf)
+    {
+        var v = ParseGltfVersion(JsonUtil.GetChild(JsonUtil.GetChild(gltf, "asset"), "version"));
+        return v != null && (v.Value.Major > 2 || (v.Value.Major == 2 && v.Value.Minor >= 1)) ? (2, 1) : (2, 0);
+    }
 
     private sealed class ShapeParam
     {

@@ -1704,8 +1704,8 @@ function resolveVirtualPointer(runtime: RuntimeGraph, resolved: string, signatur
     if (signature !== "int") {
       return { value: defaultValue(signature), isValid: false };
     }
-    // Engine-supported glTF version for this asset: 2.1 only when the asset
-    // activates 2.1 features (minVersion >= 2.1), else 2.0.
+    // Engine-supported glTF version for this asset: min(asset.version, 2.1)
+    // per the spec (KHR_interactivity "Asset Capabilities").
     const version = assetCapabilityVersion(runtime.gltf);
     return { value: intValue([resolved.endsWith("majorVersion") ? version.major : version.minor]), isValid: true };
   }

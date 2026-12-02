@@ -24,7 +24,10 @@ def core21_active(gltf) -> bool:
 
 
 def asset_capability_version(gltf):
-    return (2, 1) if core21_active(gltf) else (2, 0)
+    # min(asset.version, 2.1); absent/unparseable/below 2.0 -> 2.0.
+    asset = gltf.get("asset") if isinstance(gltf, dict) else None
+    v = parse_gltf_version(asset.get("version") if isinstance(asset, dict) else None)
+    return (2, 1) if v is not None and (v[0] > 2 or (v[0] == 2 and v[1] >= 1)) else (2, 0)
 
 
 # (group, prop, type, default); default None = no default
