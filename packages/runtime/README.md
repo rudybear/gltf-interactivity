@@ -70,6 +70,27 @@ the same call. A node with both the core flag and `KHR_node_visibility` is visib
 are true (`effectiveNodeVisible` in `@gltfi/kernel`). The `asset/majorVersion|minorVersion`
 virtual pointers report 2.1 only for such assets, else 2.0.
 
+### Extension Object Model templates
+
+Pointers outside the Object Model are invalid, so pointers of draft or vendor
+extensions (not ratified, hence not in the built-in table) must be supplied by
+the host as rows, per runtime instance:
+
+```ts
+const rows = [
+  { template: "/extensions/KHR_audio_emitter/sources/{}/playing", type: "bool", access: "rw", extension: "KHR_audio_emitter" }
+];
+new InteractivityRuntime(graph, gltf, bin, { objectModelExtensions: rows });
+createRuntime(graph, gltf, { objectModelExtensions: rows });
+```
+
+Registered rows resolve, type-check and enforce read-only like built-in ones;
+unregistered pointers stay invalid and registrations never leak between runtime
+instances. `@gltfi/runtime-lib`'s `createEngine(...)({ objectModelExtensions })`
+and the Lua/Python/C#/GDScript runtimes take the same option. Ratified KHR
+extensions belong in the built-in table (`packages/kernel/src/object-model-table.ts`).
+Full description: `docs/design/object-model-extensions.md`.
+
 ### Pointer value contracts
 
 `applyPointer`'s `value` parameter's *type* (bool vs. int vs. float vs.

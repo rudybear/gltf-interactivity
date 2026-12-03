@@ -127,6 +127,9 @@ internal sealed class Harness
     private MethodInfo _buildMethod;
     private JsonNode _gltf;
     private byte[] _glbBin;
+    // Optional "object_model_extensions" of the load request (array of
+    // {template,type,access,extension}); passed to every Engine built for it.
+    private List<Pointer.OmExtensionRow>? _omExtensions;
     private Engine _engine;
 
     private const double DefaultSeed = 123456789.0;
@@ -227,8 +230,17 @@ internal sealed class Harness
         _gltf = req.TryGetPropertyValue("gltf", out var g) ? g?.DeepClone() : null;
         var binB64 = req.TryGetPropertyValue("bin_b64", out var b) ? (string)b : null;
         _glbBin = string.IsNullOrEmpty(binB64) ? null : Convert.FromBase64String(binB64);
+        _omExtensions = null;
+        if (req.TryGetPropertyValue("object_model_extensions", out var omNode) && omNode is JsonArray omRows)
+        {
+            _omExtensions = new List<Pointer.OmExtensionRow>();
+            foreach (var r in omRows)
+            {
+                _omExtensions.Add(new Pointer.OmExtensionRow((string)r!["template"]!, (string)r["type"]!, (string)r["access"]!, (string)r["extension"]!));
+            }
+        }
         _buildMethod = CompileModule(source);
-        _engine = new Engine(_gltf?.DeepClone(), _glbBin, DefaultSeed);
+        _engine = new Engine(_gltf?.DeepClone(), _glbBin, DefaultSeed, _omExtensions);
         _engine.SetConformanceActiveCamera();
         try
         {
@@ -247,7 +259,7 @@ internal sealed class Harness
         {
             throw new InvalidOperationException("reset called before load");
         }
-        _engine = new Engine(_gltf?.DeepClone(), _glbBin, DefaultSeed);
+        _engine = new Engine(_gltf?.DeepClone(), _glbBin, DefaultSeed, _omExtensions);
         _engine.SetConformanceActiveCamera();
         try
         {

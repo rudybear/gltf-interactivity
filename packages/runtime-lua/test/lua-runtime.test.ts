@@ -180,3 +180,45 @@ describe("engine.lua end-to-end smoke test", () => {
     expect([translation(0), translation(1), translation(2)]).toEqual([1, 2, 3]);
   });
 });
+
+describe("engine.lua objectModelExtensions (instance-scoped extension Object Model templates)", () => {
+  const SCRIPT = (withRows: boolean) => `
+    local GLTF = { extensions = { KHR_audio_emitter = { emitters = { { gain = 1 } }, sources = { {} } } } }
+    local ROWS = {
+      { template = "/extensions/KHR_audio_emitter/sources/{}/playing", type = "bool", access = "rw", extension = "KHR_audio_emitter" },
+      { template = "/extensions/KHR_audio_emitter/emitters/{}/gain", type = "float", access = "rw", extension = "KHR_audio_emitter" },
+      { template = "/extensions/KHR_audio_emitter/emitters.length", type = "int", access = "ro", extension = "KHR_audio_emitter" },
+    }
+    OUT = {}
+    local WRITES = {}
+    WRITES_N = function() return #WRITES end
+    local SETUP = function(rt)
+      rt.onStart(function()
+        OUT.playing = rt.ptrSet("/extensions/KHR_audio_emitter/sources/0/playing", {}, "bool", true)
+        OUT.gain = rt.ptrSet("/extensions/KHR_audio_emitter/emitters/0/gain", {}, "float", 0.25)
+        OUT.wrongType = rt.ptrSet("/extensions/KHR_audio_emitter/emitters/0/gain", {}, "float3", { 0.0, 0.0, 0.0 })
+        OUT.lengthSet = rt.ptrSet("/extensions/KHR_audio_emitter/emitters.length", {}, "int", 4.0)
+        OUT.unknown = rt.ptrSet("/extensions/KHR_audio_emitter/sources/0/unknown", {}, "bool", true)
+        local g = rt.ptrGet("/extensions/KHR_audio_emitter/emitters/0/gain", {}, "float")
+        OUT.gainValid = g.isValid
+        OUT.gainValue = g.value
+      end)
+    end
+    local e = CreateEngine(SETUP)({ gltf = GLTF, objectModelExtensions = ${withRows ? "ROWS" : "nil"}, onPointerSet = function(p) WRITES[#WRITES + 1] = p end })
+    e.start()
+  `;
+  it("registered pointers get/set, type-check and honour read-only; unregistered stay invalid; no leak across engines", () => {
+    const lua = freshLua();
+    lua.doStringSync(SCRIPT(true));
+    const read = (k: string) => lua.doStringSync(`return OUT.${k}`);
+    expect([read("playing"), read("gain"), read("wrongType"), read("lengthSet"), read("unknown")]).toEqual([true, true, false, false, false]);
+    expect(read("gainValid")).toBe(true);
+    expect(read("gainValue")).toBe(0.25);
+    expect(lua.doStringSync("return WRITES_N()")).toBe(2);
+    // A second engine in the same Lua state without rows sees nothing registered.
+    lua.doStringSync(SCRIPT(false));
+    expect([read("playing"), read("gain"), read("gainValid")]).toEqual([false, false, false]);
+    expect(lua.doStringSync("return WRITES_N()")).toBe(0);
+    expect(() => lua.doStringSync(`ptr_buildOmExtensions({ { template = "/nodes/{}/translation", type = "float3", access = "rw", extension = "X" } })`)).toThrow();
+  });
+});

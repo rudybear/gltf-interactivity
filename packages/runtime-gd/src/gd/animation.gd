@@ -279,8 +279,8 @@ const _POINTER_TYPE_WIDTH := {"bool": 1, "float": 1, "float2": 2, "float3": 3, "
 
 # Object Model table lookup lives in pointer.gd, which preloads this file;
 # load it lazily to avoid a circular preload.
-static func _om_entry(gltf, pointer: String):
-	return load("res://pointer.gd").resolve_object_model_entry(gltf, pointer)
+static func _om_entry(gltf, pointer: String, om_ext = null):
+	return load("res://pointer.gd").resolve_object_model_entry(gltf, pointer, om_ext)
 
 
 # One step of JS-like `cur[token]` over decoded JSON (null when absent).
@@ -307,7 +307,7 @@ static func _build_pointer_channel_plan(host: Dictionary, cache: Dictionary, sam
 	if not (pointer is String) or target.get("node") != null:
 		return null
 	var gltf = host.get("gltf")
-	var entry = _om_entry(gltf, pointer)
+	var entry = _om_entry(gltf, pointer, host.get("objectModelExtensions"))
 	if entry == null or entry["access"] != "rw":
 		return null
 	var etype: String = entry["type"]

@@ -30,7 +30,8 @@
 # than hanging the entire 145-asset run — see that file's own header note.
 #
 # Commands (one-line JSON objects on stdin):
-#   {"cmd":"load", "source":<str>, "gltf":<json|null>, "bin_b64":<str|null>}
+#   {"cmd":"load", "source":<str>, "gltf":<json|null>, "bin_b64":<str|null>,
+#    "object_model_extensions":<[{template,type,access,extension}]|absent>}
 #   {"cmd":"reset"}
 #   {"cmd":"start"}
 #   {"cmd":"advance", "dt":<num>}
@@ -64,6 +65,7 @@ var _mod = null
 var _engine = null
 var _gltf = null
 var _glb_bin = null
+var _om_extensions = null  # load request's optional "object_model_extensions"
 
 
 func _initialize() -> void:
@@ -211,6 +213,7 @@ func _cmd_load(req: Dictionary) -> Dictionary:
 	_gltf = req.get("gltf")
 	var bin_b64 = req.get("bin_b64")
 	_glb_bin = Marshalls.base64_to_raw(bin_b64) if (bin_b64 is String and bin_b64 != "") else null
+	_om_extensions = req.get("object_model_extensions")
 	return _rebuild()
 
 
@@ -238,7 +241,7 @@ func _rebuild() -> Dictionary:
 		"rotation": [0.0, 0.0, 0.0, 1.0],
 		"projection": {"type": "perspective", "aspectRatio": 16.0 / 9.0, "yfov": 8.0 / 10.0, "znear": 1.0 / 10.0, "zfar": 100.0},
 	}
-	_engine = EngineMod.new(_gltf, _glb_bin, 123456789.0, Callable(), camera)
+	_engine = EngineMod.new(_gltf, _glb_bin, 123456789.0, Callable(), camera, _om_extensions)
 	_mod.build(_engine)
 	return {"ok": true, "time": enc_num(_engine.time)}
 

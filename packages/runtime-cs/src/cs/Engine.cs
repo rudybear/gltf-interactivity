@@ -239,8 +239,13 @@ public sealed class Engine
     // ticks, animation samples); mirrors EngineOptions.onPointerSet in engine.ts.
     public Action<string, object>? OnPointerSetHook { get; set; }
 
-    public Engine(JsonNode? gltf, byte[]? glbBin, double seed = 123456789.0)
+    // Draft / vendor extension Object Model templates of THIS engine (see
+    // Pointer.BuildOmExtensions); instance-scoped, no static state.
+    private readonly IReadOnlyDictionary<string, Pointer.OmEntry> _omExtensions;
+
+    public Engine(JsonNode? gltf, byte[]? glbBin, double seed = 123456789.0, IEnumerable<Pointer.OmExtensionRow>? objectModelExtensions = null)
     {
+        _omExtensions = Pointer.BuildOmExtensions(objectModelExtensions);
         _gltf = gltf;
         _glbBin = glbBin;
         _randomState = unchecked((uint)(long)seed);
@@ -248,6 +253,7 @@ public sealed class Engine
         _pointerHost = new PointerHost
         {
             Gltf = gltf,
+            OmExtensions = _omExtensions,
             IsDelayActive = r => _scheduler.IsDelayActive(r),
             IsAnimationPlaying = i => _scheduler.IsAnimationPlaying(i),
             GetAnimationPlayhead = i => _animationPlayheads.TryGetValue(i, out var v) ? v : (0.0, 0.0),
@@ -298,7 +304,7 @@ public sealed class Engine
     private void ApplyAnimationSample(int animationIndex, double requestedTime)
     {
         var result = Animation.ApplyAnimationAt(_gltf, _glbBin, animationIndex, requestedTime,
-            (pointer, value) => OnPointerSetHook?.Invoke(pointer, value));
+            (pointer, value) => OnPointerSetHook?.Invoke(pointer, value), _omExtensions);
         if (result == null)
         {
             return;

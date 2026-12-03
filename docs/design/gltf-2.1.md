@@ -182,7 +182,7 @@ extVisible`); it ignores them below `minVersion 2.1`.
 `validateGraphPointers(graph, gltf)` (`@gltfi/kernel`, re-exported by `@gltfi/verify`; run by
 `gltfi apply`) is the asset-aware pass: `GV170` warning (a gated pointer, i.e. `visible` or
 `emissiveStrength`, used while `minVersion < 2.1`), `GV171` error (node type differs from the pointer's Object Model type),
-`GV172` warning (set/interpolate on a read-only pointer). The plain graph validator never saw
+`GV172` warning (set/interpolate on a read-only pointer). The same pass also lints against host-registered extension templates (`GV173`-`GV175`, see `object-model-extensions.md`). The plain graph validator never saw
 the asset and is unchanged; there is no static per-pointer type table in IR/validate, so
 nothing else needed extending.
 

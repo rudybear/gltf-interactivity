@@ -414,3 +414,46 @@ describe("createEngine setActiveCamera", () => {
     expect(reads[reads.length - 1].ymag).toBe(3);
   });
 });
+
+describe("createEngine objectModelExtensions (instance-scoped extension Object Model templates)", () => {
+  const rows = [
+    { template: "/extensions/KHR_audio_emitter/sources/{}/playing", type: "bool" as const, access: "rw" as const, extension: "KHR_audio_emitter" },
+    { template: "/extensions/KHR_audio_emitter/emitters/{}/gain", type: "float" as const, access: "rw" as const, extension: "KHR_audio_emitter" },
+    { template: "/extensions/KHR_audio_emitter/emitters.length", type: "int" as const, access: "ro" as const, extension: "KHR_audio_emitter" }
+  ];
+  const doc = () => ({ extensions: { KHR_audio_emitter: { emitters: [{ gain: 1 }], sources: [{}] } } });
+  function probe(objectModelExtensions?: typeof rows) {
+    const out: Record<string, unknown> = {};
+    const writes: string[] = [];
+    const factory = createEngine((rt) => {
+      rt.onStart(() => {
+        out.playing = rt.ptrSet("/extensions/KHR_audio_emitter/sources/0/playing", "bool", true);
+        out.gain = rt.ptrSet("/extensions/KHR_audio_emitter/emitters/0/gain", "float", 0.25);
+        out.gainWrongType = rt.ptrSet("/extensions/KHR_audio_emitter/emitters/0/gain", "float3", [0, 0, 0]);
+        out.lengthSet = rt.ptrSet("/extensions/KHR_audio_emitter/emitters.length", "int", 4);
+        out.unknown = rt.ptrSet("/extensions/KHR_audio_emitter/sources/0/unknown", "bool", true);
+        out.gainRead = rt.ptrGet("/extensions/KHR_audio_emitter/emitters/0/gain", "float");
+        out.lengthRead = rt.ptrGet("/extensions/KHR_audio_emitter/emitters.length", "int");
+      });
+    });
+    factory({ gltf: doc(), objectModelExtensions, onPointerSet: (p) => writes.push(p) }).start();
+    return { out, writes };
+  }
+
+  it("registered pointers get/set, type-check and honour read-only", () => {
+    const { out, writes } = probe(rows);
+    expect(out).toMatchObject({ playing: true, gain: true, gainWrongType: false, lengthSet: false, unknown: false });
+    expect(out.gainRead).toEqual({ value: 0.25, isValid: true });
+    expect(out.lengthRead).toEqual({ value: 1, isValid: true });
+    expect(writes).toEqual(["/extensions/KHR_audio_emitter/sources/0/playing", "/extensions/KHR_audio_emitter/emitters/0/gain"]);
+  });
+
+  it("without the option the same pointers are invalid, and registrations never leak between engines", () => {
+    const withRows = probe(rows);
+    const without = probe();
+    expect(withRows.writes).toHaveLength(2);
+    expect(without.writes).toEqual([]);
+    expect(without.out).toMatchObject({ playing: false, gain: false });
+    expect((without.out.gainRead as { isValid: boolean }).isValid).toBe(false);
+  });
+});

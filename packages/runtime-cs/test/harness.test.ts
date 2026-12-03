@@ -316,6 +316,61 @@ describe.runIf(dotnetBin !== null)("GltfiRuntime.Engine end-to-end smoke test", 
   });
 });
 
+describe.runIf(dotnetBin !== null)("objectModelExtensions (instance-scoped extension Object Model templates)", () => {
+  let harness: AsyncHarness;
+  beforeAll(() => {
+    ensureHarnessBuilt(dotnetBin!);
+    harness = new AsyncHarness(dotnetBin!);
+  });
+  afterAll(() => harness.dispose());
+
+  const source = [
+    "using System.Collections.Generic;",
+    "using GltfiRuntime;",
+    "namespace GltfiCompiled;",
+    "public static class Module",
+    "{",
+    "    public static void Build(Engine rt)",
+    "    {",
+    "        for (int i = 0; i < 6; i++) rt.DeclareVar(\"float\", 0.0);",
+    "        void B(int slot, bool b) { rt.SetVarFloat(slot, b ? 1.0 : 0.0); }",
+    "        void OnStart0()",
+    "        {",
+    "            B(0, rt.PtrSet(\"/extensions/KHR_audio_emitter/sources/0/playing\", \"bool\", true));",
+    "            B(1, rt.PtrSet(\"/extensions/KHR_audio_emitter/emitters/0/gain\", \"float\", 0.25));",
+    "            B(2, rt.PtrSet(\"/extensions/KHR_audio_emitter/emitters/0/gain\", \"float3\", new double[] { 0, 0, 0 }));",
+    "            B(3, rt.PtrSet(\"/extensions/KHR_audio_emitter/emitters.length\", \"int\", 4.0));",
+    "            B(4, rt.PtrSet(\"/extensions/KHR_audio_emitter/sources/0/unknown\", \"bool\", true));",
+    "            B(5, rt.PtrGet(\"/extensions/KHR_audio_emitter/emitters/0/gain\", \"float\").IsValid);",
+    "        }",
+    "        rt.OnStart(OnStart0);",
+    "    }",
+    "}",
+    ""
+  ].join("\n");
+  const gltf = { extensions: { KHR_audio_emitter: { emitters: [{ gain: 1 }], sources: [{}] } } };
+  const rows = [
+    { template: "/extensions/KHR_audio_emitter/sources/{}/playing", type: "bool", access: "rw", extension: "KHR_audio_emitter" },
+    { template: "/extensions/KHR_audio_emitter/emitters/{}/gain", type: "float", access: "rw", extension: "KHR_audio_emitter" },
+    { template: "/extensions/KHR_audio_emitter/emitters.length", type: "int", access: "ro", extension: "KHR_audio_emitter" }
+  ];
+  async function vars(object_model_extensions?: unknown): Promise<number[]> {
+    await harness.request({ cmd: "load", source, gltf, bin_b64: null, object_model_extensions });
+    await harness.request({ cmd: "start" });
+    const out: number[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      out.push(((await harness.request({ cmd: "get_var", i })).data as unknown[])[0] as number);
+    }
+    return out;
+  }
+
+  it("registered pointers set/get, type-check and honour read-only; unregistered stay invalid; no leak across engines", async () => {
+    expect(await vars(rows)).toEqual([1, 1, 0, 0, 0, 1]);
+    // Loading again without rows builds a fresh Engine that must not see them.
+    expect(await vars()).toEqual([0, 0, 0, 0, 0, 0]);
+  });
+});
+
 describe.runIf(dotnetBin !== null)("select bubbling + event/stopPropagation (spec L4504-L4547)", () => {
   let harness: AsyncHarness;
   beforeAll(() => {

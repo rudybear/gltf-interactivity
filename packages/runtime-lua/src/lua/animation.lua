@@ -211,7 +211,7 @@ local function anim_buildPointerChannelPlan(host, cache, sampler, target)
   local ext = type(target.extensions) == "table" and target.extensions.KHR_animation_pointer
   local pointer = type(ext) == "table" and ext.pointer or nil
   if type(pointer) ~= "string" or target.node ~= nil then return nil end
-  local entry = ptr_resolveObjectModelEntry(host.gltf, pointer)
+  local entry = ptr_resolveObjectModelEntry(host.gltf, pointer, host.objectModelExtensions)
   if not entry or entry.access ~= "rw" then return nil end
   local isWeights = entry.type == "float[]"
   if not isWeights and ANIM_POINTER_TYPE_WIDTH[entry.type] == nil then return nil end

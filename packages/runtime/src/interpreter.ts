@@ -51,6 +51,9 @@ import {
   canWritePointer,
   gateObjectModelGet,
   resolveOmRef,
+  toObjectModelRegistry,
+  type ObjectModelExtensions,
+  type ObjectModelRegistry,
   readActiveCameraPointer,
   type ActiveCamera,
   type ActiveCameraProjection,
@@ -142,6 +145,9 @@ export type RuntimeGraph = {
   // Resolved data of every glTF `buffers[i]` (see kernel buffers.ts); null
   // when the host only supplied the GLB BIN chunk.
   buffers: Array<DataView | null> | null;
+  // Extension Object Model templates of THIS runtime instance (see
+  // @gltfi/kernel ObjectModelRegistry); consulted after the built-in table.
+  objectModelExtensions: ObjectModelRegistry;
   eventReceivers: Map<number, number[]>;
   randomState: number;
   stoppedEvents: Set<string>;
@@ -307,8 +313,8 @@ export function normalizeGraph(graph: Partial<Graph>): Graph {
 // rewrite): every one of these functions used to contain the full body
 // inline; the RuntimeGraph-specific bits (glbBin lookup, node/onPointerSet/
 // onDirty/animationRuntimes bookkeeping) are all that's left here.
-function accessorHost(runtime: RuntimeGraph): { gltf: any; glbBin: DataView | null; buffers: ReadonlyArray<DataView | null> | null } {
-  return { gltf: runtime.gltf, glbBin: runtime.glbBin, buffers: runtime.buffers };
+function accessorHost(runtime: RuntimeGraph): { gltf: any; glbBin: DataView | null; buffers: ReadonlyArray<DataView | null> | null; objectModelExtensions: ObjectModelRegistry } {
+  return { gltf: runtime.gltf, glbBin: runtime.glbBin, buffers: runtime.buffers, objectModelExtensions: runtime.objectModelExtensions };
 }
 
 function getAnimationTimeRange(runtime: RuntimeGraph, animationIndex: number): { min: number; max: number } {
@@ -1912,7 +1918,7 @@ function handlePointerInterpolate(runtime: RuntimeGraph, nodeId: number, stack: 
     !isValid ||
     !pointerValueMatchesType(current, signature) ||
     isReadOnlyPointer(resolved) ||
-    !canWritePointer(resolved, signature, (p) => resolvePointerValue(runtime.gltf, p), runtime.gltf)
+    !canWritePointer(resolved, signature, (p) => resolvePointerValue(runtime.gltf, p), runtime.gltf, runtime.objectModelExtensions)
   ) {
     return false;
   }
@@ -1999,7 +2005,7 @@ function handlePointerGet(runtime: RuntimeGraph, nodeId: number, stack: Set<stri
     const raw = Array.isArray(core21.value) ? core21.value : [core21.value];
     return { value: toValue(signature, raw as Array<number | boolean>), isValid: true };
   }
-  const gate = gateObjectModelGet(runtime.gltf, resolved, signature);
+  const gate = gateObjectModelGet(runtime.gltf, resolved, signature, runtime.objectModelExtensions);
   if (gate === null) {
     return { value: defaultValue(signature), isValid: false };
   }
@@ -2073,7 +2079,7 @@ function handlePointerSet(runtime: RuntimeGraph, nodeId: number, stack: Set<stri
   const normalized = signature === "bool" ? Boolean(value) : value;
   // Spec pointer/set step 4: unresolvable target, Object Model type
   // mismatch, or immutable property => `err` (see kernel pointer-write.ts).
-  if (!canWritePointer(resolved, signature, (p) => resolvePointerValue(runtime.gltf, p), runtime.gltf)) {
+  if (!canWritePointer(resolved, signature, (p) => resolvePointerValue(runtime.gltf, p), runtime.gltf, runtime.objectModelExtensions)) {
     if (runtime.trace) {
       runtime.trace.push(-3000 - nodeId);
     }
@@ -2714,6 +2720,11 @@ export function createRuntime(
     // Validate `inputGraph` per the spec's Validation section and throw
     // InteractivityValidationError if invalid (default true).
     validate?: boolean;
+    // Draft / vendor extension Object Model templates this runtime accepts
+    // (rows or a prebuilt ObjectModelRegistry). Instance-scoped: without it
+    // only the built-in table (plus anything registered into the kernel's
+    // default registry) is valid. See object-model-table.ts.
+    objectModelExtensions?: ObjectModelExtensions | null;
   } = {}
 ): RuntimeGraph {
   if (options.validate !== false) {
@@ -2778,6 +2789,7 @@ export function createRuntime(
     gltf: prepareGltfData(gltf),
     glbBin,
     buffers: bufferViewsOf(options.buffers),
+    objectModelExtensions: toObjectModelRegistry(options.objectModelExtensions),
     eventReceivers,
     randomState: 123456789,
     stoppedEvents: new Set(),

@@ -185,8 +185,56 @@ def is_extras_pointer(resolved: str) -> bool:
     return "extras" in _split_pointer(resolved)
 
 
-def lookup_object_model_pointer(resolved: str):
-    return _OM_BY_SHAPE.get(om_shape(resolved))
+_OM_TYPES = {"bool", "int", "float", "float2", "float3", "float4", "float4x4", "ref"}
+_OM_PLACEHOLDER = re.compile(r"^(\{[^{}/]*\}|\[[^\[\]/]*\])$")
+
+
+def om_template_to_shape(template: str) -> str:
+    if not isinstance(template, str) or not template.startswith("/") or len(template) < 2:
+        raise ValueError('Object Model template must start with "/": %r' % (template,))
+    out = []
+    for seg in template[1:].split("/"):
+        if seg == "":
+            raise ValueError("Object Model template has an empty segment: %s" % template)
+        out.append("#" if _OM_PLACEHOLDER.match(seg) else seg)
+    return "/" + "/".join(out)
+
+
+# Extension Object Model templates (draft / vendor extensions): builds the
+# instance-scoped shape -> entry map a host passes as `object_model_extensions`
+# (a list of {"template", "type", "access", "extension"} dicts). Mirrors
+# kernel ObjectModelRegistry.register: malformed rows, rows shadowing a
+# built-in template, rows outside /extensions/<extension>/ and KHR_interactivity
+# rows raise ValueError; nothing is registered on error.
+def build_om_extensions(rows):
+    out = {}
+    for row in rows or []:
+        ext = row.get("extension")
+        if not isinstance(ext, str) or ext == "":
+            raise ValueError("Object Model row %r has no extension name" % (row.get("template"),))
+        if ext == "KHR_interactivity":
+            raise ValueError("KHR_interactivity pointers are runtime-defined and cannot be registered")
+        if row.get("type") not in _OM_TYPES:
+            raise ValueError("Object Model row %s: unsupported type %r" % (row.get("template"), row.get("type")))
+        if row.get("access") not in ("rw", "ro"):
+            raise ValueError('Object Model row %s: access must be "rw" or "ro"' % row.get("template"))
+        shape = om_template_to_shape(row.get("template"))
+        if ("/extensions/%s/" % ext) not in shape:
+            raise ValueError("Object Model row %s must sit under /extensions/%s/" % (row.get("template"), ext))
+        if shape in _OM_BY_SHAPE:
+            raise ValueError("Object Model row %s shadows a built-in template" % row.get("template"))
+        if shape in out and out[shape]["extension"] != ext:
+            raise ValueError("Object Model row %s is already registered by %s" % (row.get("template"), out[shape]["extension"]))
+        out[shape] = {"shape": shape, "type": row["type"], "access": row["access"], "extension": ext}
+    return out
+
+
+def lookup_object_model_pointer(resolved: str, ext=None):
+    shape = om_shape(resolved)
+    entry = _OM_BY_SHAPE.get(shape)
+    if entry is None and ext:
+        entry = ext.get(shape)
+    return entry
 
 
 # One JSON step: dict key, or list element for an all-digit token; None if absent.
@@ -276,10 +324,10 @@ def resolve_om_ref(gltf, resolved: str) -> dict:
     return {"value": f"{target}/{_om_num_str(cur)}", "isValid": True}
 
 
-def resolve_object_model_entry(gltf, resolved: str):
+def resolve_object_model_entry(gltf, resolved: str, ext=None):
     if is_extras_pointer(resolved):
         return None
-    entry = lookup_object_model_pointer(resolved)
+    entry = lookup_object_model_pointer(resolved, ext)
     if entry is None or not om_indices_in_range(gltf, resolved):
         return None
     return entry
@@ -287,10 +335,10 @@ def resolve_object_model_entry(gltf, resolved: str):
 
 # pointer/get gate (spec step 4): table entry, "extras", or None (unresolvable
 # / type mismatch). `/scene` may be read as `int` (pinned Khronos corpus shim).
-def gate_object_model_get(gltf, resolved: str, signature: str):
+def gate_object_model_get(gltf, resolved: str, signature: str, ext=None):
     if is_extras_pointer(resolved):
         return "extras"
-    entry = resolve_object_model_entry(gltf, resolved)
+    entry = resolve_object_model_entry(gltf, resolved, ext)
     if entry is not None and entry["shape"] == "/scene" and signature == "int":
         return entry
     return entry if entry is not None and entry["type"] == signature else None
@@ -780,7 +828,7 @@ def _property_accepts_signature(current, signature: str) -> bool:
 _OPTIONAL_PARENT_TOKENS = {"pbrMetallicRoughness", "weights", "translation", "rotation", "scale", "extras"}
 
 
-def _can_write_pointer(gltf, resolved: str, signature: str) -> bool:
+def _can_write_pointer(gltf, resolved: str, signature: str, ext=None) -> bool:
     if _is_read_only_pointer(resolved):
         return False
     info = core21_pointer_info(resolved)
@@ -789,7 +837,7 @@ def _can_write_pointer(gltf, resolved: str, signature: str) -> bool:
     # Object Model table: template matched, indices in range, rw, exact type.
     # Pointers into `extras` stay with the generic walk.
     if gltf is not None and not is_extras_pointer(resolved):
-        entry = resolve_object_model_entry(gltf, resolved)
+        entry = resolve_object_model_entry(gltf, resolved, ext)
         if entry is None or entry["access"] != "rw" or entry["type"] != signature:
             return False
     raw = [x for x in resolved.split("/") if x]
@@ -944,7 +992,7 @@ def ptr_get(host: dict, pointer: str, args: dict, t: str) -> dict:
         if not c21["isValid"] or c21["type"] != t:
             return {"value": _default_raw(t), "isValid": False}
         return {"value": c21["value"], "isValid": True}
-    gate = gate_object_model_get(host.get("gltf"), resolved, t)
+    gate = gate_object_model_get(host.get("gltf"), resolved, t, host.get("objectModelExtensions"))
     if gate is None:
         return {"value": _default_raw(t), "isValid": False}
     if t == "ref":
@@ -977,7 +1025,7 @@ def ptr_set(host: dict, pointer: str, args: dict, t: str, value) -> bool:
     if resolved is None:
         return False
     # Spec pointer/set step 4 (kernel pointer-write.ts canWritePointer).
-    if not _can_write_pointer(host["gltf"], resolved, t):
+    if not _can_write_pointer(host["gltf"], resolved, t, host.get("objectModelExtensions")):
         return False
     ok = _set_pointer_value(host["gltf"], resolved, value)
     if ok:
@@ -1022,7 +1070,7 @@ def ptr_interp_prepare(host: dict, pointer: str, args: dict, t: str):
     result = _resolve_pointer_value(host.get("gltf"), resolved)
     if not result["isValid"] or not _value_matches_type(result["value"], t) or _is_read_only_pointer(resolved):
         return None
-    if not _can_write_pointer(host.get("gltf"), resolved, t):
+    if not _can_write_pointer(host.get("gltf"), resolved, t, host.get("objectModelExtensions")):
         return None
     value = result["value"]
     start_value = [float(x) for x in value] if isinstance(value, list) else [float(value)]

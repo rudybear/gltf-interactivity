@@ -10,6 +10,7 @@
 import { quatNormalize, quatSlerp } from "./math.js";
 import { core21Active } from "./object-model-21.js";
 import { resolveObjectModelEntry } from "./object-model-table.js";
+import type { ObjectModelRegistry } from "./object-model-table.js";
 
 export type AccessorHost = {
   gltf: any;
@@ -21,6 +22,9 @@ export type AccessorHost = {
   // resolveGltfBuffers in buffers.ts). A null/missing entry falls back to
   // `glbBin` for buffer 0 only. Optional: older hosts pass only `glbBin`.
   buffers?: ReadonlyArray<DataView | null> | null;
+  // Extension Object Model templates (draft / vendor KHR_animation_pointer
+  // targets); absent => the default registry.
+  objectModelExtensions?: ObjectModelRegistry;
 };
 
 // The bytes of glTF buffer `index` for this host, or null when unavailable.
@@ -315,7 +319,7 @@ function buildPointerChannelPlan(host: AccessorHost, cache: DocCache, sampler: a
   if (typeof pointer !== "string" || target.node !== undefined) {
     return null;
   }
-  const entry = resolveObjectModelEntry(host.gltf, pointer);
+  const entry = resolveObjectModelEntry(host.gltf, pointer, host.objectModelExtensions);
   if (!entry || entry.access !== "rw") {
     return null;
   }

@@ -205,9 +205,71 @@ static func is_extras_pointer(resolved: String) -> bool:
 	return _om_split(resolved).has("extras")
 
 
-# Table entry {shape,type,access} or null.
-static func lookup_object_model_pointer(resolved: String):
-	return _om_table().get(om_shape(resolved))
+# Extension Object Model templates (draft / vendor extensions): builds the
+# instance-scoped shape -> entry Dictionary a host passes to Engine.new as
+# `object_model_extensions` (an Array of {"template","type","access",
+# "extension"} Dictionaries). Mirrors kernel ObjectModelRegistry.register.
+# GDScript has no exceptions: a malformed row, a row shadowing a built-in
+# template, a row outside /extensions/<extension>/ or a KHR_interactivity row
+# reports through push_error and NOTHING is registered (an empty Dictionary
+# is returned), matching the other runtimes' atomic failure.
+const _OM_TYPES := ["bool", "int", "float", "float2", "float3", "float4", "float4x4", "ref"]
+
+
+static func _om_template_to_shape(template) -> String:
+	if not (template is String) or not template.begins_with("/") or template.length() < 2:
+		return ""
+	var out := []
+	for seg in template.substr(1).split("/"):
+		if seg == "":
+			return ""
+		var inner: String = seg.substr(1, seg.length() - 2)
+		var placeholder: bool = seg.length() >= 2 and ((seg.begins_with("{") and seg.ends_with("}")) or (seg.begins_with("[") and seg.ends_with("]"))) \
+			and not (inner.contains("{") or inner.contains("}") or inner.contains("[") or inner.contains("]"))
+		out.append("#" if placeholder else seg)
+	return "/" + "/".join(out)
+
+
+static func build_om_extensions(rows) -> Dictionary:
+	var out := {}
+	if rows == null:
+		return out
+	for row in rows:
+		var ext = row.get("extension")
+		var template = row.get("template")
+		var err := ""
+		if not (ext is String) or ext == "":
+			err = "has no extension name"
+		elif ext == "KHR_interactivity":
+			err = "KHR_interactivity pointers are runtime-defined and cannot be registered"
+		elif not _OM_TYPES.has(row.get("type")):
+			err = "has unsupported type %s" % str(row.get("type"))
+		elif row.get("access") != "rw" and row.get("access") != "ro":
+			err = "access must be rw or ro"
+		var shape := _om_template_to_shape(template)
+		if err == "" and shape == "":
+			err = "is not a valid template"
+		if err == "" and not shape.contains("/extensions/%s/" % ext):
+			err = "must sit under /extensions/%s/" % ext
+		if err == "" and _om_table().has(shape):
+			err = "shadows a built-in template"
+		if err == "" and out.has(shape) and out[shape]["extension"] != ext:
+			err = "is already registered by %s" % out[shape]["extension"]
+		if err != "":
+			push_error("Object Model row %s %s" % [str(template), err])
+			return {}
+		out[shape] = {"shape": shape, "type": row["type"], "access": row["access"], "extension": ext}
+	return out
+
+
+# Table entry {shape,type,access} or null (built-in table first, then the
+# instance's extension rows `om_ext`).
+static func lookup_object_model_pointer(resolved: String, om_ext = null):
+	var shape := om_shape(resolved)
+	var entry = _om_table().get(shape)
+	if entry == null and om_ext != null:
+		entry = om_ext.get(shape)
+	return entry
 
 
 # One step of JS-like `cur?.[token]` over decoded JSON.
@@ -309,10 +371,10 @@ static func resolve_om_ref(gltf, resolved: String) -> Dictionary:
 
 
 # Structural gate shared by pointer/get and pointer/set: matched entry or null.
-static func resolve_object_model_entry(gltf, resolved: String):
+static func resolve_object_model_entry(gltf, resolved: String, om_ext = null):
 	if is_extras_pointer(resolved):
 		return null
-	var entry = lookup_object_model_pointer(resolved)
+	var entry = lookup_object_model_pointer(resolved, om_ext)
 	if entry == null or not om_indices_in_range(gltf, resolved):
 		return null
 	return entry
@@ -321,10 +383,10 @@ static func resolve_object_model_entry(gltf, resolved: String):
 # pointer/get gate (spec step 4): entry Dictionary, the string "extras"
 # (generic walk) or null (unresolvable / type mismatch). `/scene` may still
 # be read as `int` (pinned Khronos corpus compatibility shim).
-static func gate_object_model_get(gltf, resolved: String, sig: String):
+static func gate_object_model_get(gltf, resolved: String, sig: String, om_ext = null):
 	if is_extras_pointer(resolved):
 		return "extras"
-	var entry = resolve_object_model_entry(gltf, resolved)
+	var entry = resolve_object_model_entry(gltf, resolved, om_ext)
 	if entry != null and entry["shape"] == "/scene" and sig == "int":
 		return entry
 	return entry if (entry != null and entry["type"] == sig) else null
@@ -1091,7 +1153,7 @@ static func property_accepts_signature(current, sig: String) -> bool:
 const _OPTIONAL_PARENT_TOKENS := ["pbrMetallicRoughness", "weights", "translation", "rotation", "scale", "extras"]
 
 
-static func can_write_pointer(gltf, resolved: String, sig: String, check_table: bool = false) -> bool:
+static func can_write_pointer(gltf, resolved: String, sig: String, check_table: bool = false, om_ext = null) -> bool:
 	if is_read_only_pointer(resolved):
 		return false
 	var c21 = core21_pointer_info(resolved)
@@ -1101,7 +1163,7 @@ static func can_write_pointer(gltf, resolved: String, sig: String, check_table: 
 	# rw access and exactly the configured type (extras left to the generic
 	# walk). check_table mirrors the TS `gltf` argument.
 	if check_table and not is_extras_pointer(resolved):
-		var entry = resolve_object_model_entry(gltf, resolved)
+		var entry = resolve_object_model_entry(gltf, resolved, om_ext)
 		if entry == null or entry["access"] != "rw" or entry["type"] != sig:
 			return false
 	var raw := []
@@ -1265,7 +1327,7 @@ static func ptr_get(host: Dictionary, pointer: String, args: Dictionary, t: Stri
 		if not core21["isValid"] or core21["type"] != t:
 			return {"value": _default_raw(t), "isValid": false}
 		return {"value": core21["value"], "isValid": true}
-	var gate = gate_object_model_get(host.get("gltf"), resolved, t)
+	var gate = gate_object_model_get(host.get("gltf"), resolved, t, host.get("objectModelExtensions"))
 	if gate == null:
 		return {"value": _default_raw(t), "isValid": false}
 	if t == "ref":
@@ -1298,7 +1360,7 @@ static func ptr_set(host: Dictionary, pointer: String, args: Dictionary, t: Stri
 	if resolved == null:
 		return false
 	# Spec pointer/set step 4 (kernel pointer-write.ts canWritePointer).
-	if not can_write_pointer(host["gltf"], resolved, t, true):
+	if not can_write_pointer(host["gltf"], resolved, t, true, host.get("objectModelExtensions")):
 		return false
 	var ok = _set_pointer_value(host["gltf"], resolved, value)
 	if ok:
@@ -1342,7 +1404,7 @@ static func ptr_interp_prepare(host: Dictionary, pointer: String, args: Dictiona
 		return null
 	var result = _resolve_pointer_value(host.get("gltf"), resolved)
 	if not result["isValid"] or not _value_matches_type(result["value"], t) or is_read_only_pointer(resolved) \
-			or not can_write_pointer(host["gltf"], resolved, t, true):
+			or not can_write_pointer(host["gltf"], resolved, t, true, host.get("objectModelExtensions")):
 		return null
 	var value = result["value"]
 	var start_value := []

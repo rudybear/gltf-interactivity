@@ -3,7 +3,7 @@
 // fork's runtime/index.ts; adjusted to import the core's own Graph type
 // instead of a host-app-specific KHR_interactivity parser type.
 import { advanceTime, createRuntime, executeFlow, normalizeGraph, type Graph, type RuntimeGraph, type Value } from "./interpreter.js";
-import { assertValidExtension, assertValidGraph, type ActiveCameraProjection } from "@gltfi/kernel";
+import { assertValidExtension, assertValidGraph, type ActiveCameraProjection, type ObjectModelExtensions } from "@gltfi/kernel";
 import { joinEventBus, type EventBus } from "./event-bus.js";
 
 export type InteractivityEvent =
@@ -86,7 +86,13 @@ export class InteractivityRuntime {
     graph: Partial<Graph>,
     gltf: unknown,
     binary?: Uint8Array | ArrayBuffer | null,
-    options: { validate?: boolean; buffers?: ReadonlyArray<Uint8Array | ArrayBuffer | null | undefined> | null } = {}
+    options: {
+      validate?: boolean;
+      buffers?: ReadonlyArray<Uint8Array | ArrayBuffer | null | undefined> | null;
+      // Draft / vendor extension Object Model rows (see @gltfi/kernel
+      // ObjectModelRegistry) this runtime instance accepts for pointers.
+      objectModelExtensions?: ObjectModelExtensions | null;
+    } = {}
   ) {
     if (!graph) {
       throw new Error("Missing KHR_interactivity graph.");
@@ -115,7 +121,8 @@ export class InteractivityRuntime {
         this.dirty = true;
       },
       binary,
-      buffers: options.buffers
+      buffers: options.buffers,
+      objectModelExtensions: options.objectModelExtensions
     });
     this.buildEventIndex();
   }

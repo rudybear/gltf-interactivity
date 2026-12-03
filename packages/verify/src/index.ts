@@ -21,8 +21,13 @@ import { formatPointerTemplate, parsePointerTemplate, type Diagnostic } from "@g
 // straight from @gltfi/verify instead of reaching into @gltfi/ir directly.
 export type { Diagnostic } from "@gltfi/ir";
 export { InteractivityValidationError, isInteractivityValidationError, assertValidExtension, assertValidGraph } from "@gltfi/kernel";
-export type { ExtensionValidation, GraphValidation, ValidationDiagnostic, ValidationOutcome } from "@gltfi/kernel";
+export type { ExtensionValidation, GraphValidation,  ValidationDiagnostic, ValidationOutcome } from "@gltfi/kernel";
 export { validateGraphPointers } from "@gltfi/kernel";
+export type { PointerValidationOptions } from "@gltfi/kernel";
+// Object Model extension API (draft / vendor templates), re-exported so
+// validator-only consumers need no direct @gltfi/kernel import.
+export { ObjectModelRegistry, createObjectModelRegistry } from "@gltfi/kernel";
+export type { OmExtensionRow, ObjectModelExtensions } from "@gltfi/kernel";
 
 // Structurally compatible with @gltfi/ir's Graph/GraphNode/GraphJson types
 // (and hence with @gltfi/runtime's Graph) — kept as a local, minimal shape

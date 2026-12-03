@@ -81,7 +81,12 @@ var _accessor_host: Dictionary
 var _scheduler: RefCounted
 
 
-func _init(gltf = null, glb_bin = null, seed: float = _DEFAULT_SEED, on_pointer_set: Callable = Callable(), active_camera = null) -> void:
+func _init(gltf = null, glb_bin = null, seed: float = _DEFAULT_SEED, on_pointer_set: Callable = Callable(), active_camera = null, object_model_extensions = null) -> void:
+	# object_model_extensions: optional Array of {"template","type","access",
+	# "extension"} Dictionaries (draft / vendor Object Model templates), see
+	# Pointer.build_om_extensions. Instance-scoped: stored in this engine's
+	# hosts only, never in static state.
+	var om_ext: Dictionary = Pointer.build_om_extensions(object_model_extensions)
 	_anim_ref_regex = RegEx.new()
 	_anim_ref_regex.compile("^/animations/(\\d+)$")
 	_gltf = gltf
@@ -91,6 +96,7 @@ func _init(gltf = null, glb_bin = null, seed: float = _DEFAULT_SEED, on_pointer_
 
 	_pointer_host = {
 		"gltf": _gltf,
+		"objectModelExtensions": om_ext,
 		"isDelayActive": is_delay_active,
 		"isAnimationPlaying": is_animation_playing,
 		"getAnimationPlayhead": get_animation_playhead,
@@ -107,7 +113,7 @@ func _init(gltf = null, glb_bin = null, seed: float = _DEFAULT_SEED, on_pointer_
 		# below), never through here.
 		"killPointerInterp": _kill_pointer_interp,
 	}
-	_accessor_host = {"gltf": _gltf, "glbBin": _glb_bin}
+	_accessor_host = {"gltf": _gltf, "glbBin": _glb_bin, "objectModelExtensions": om_ext}
 
 	var effects := {
 		"fireFlow": _effect_fire_flow,

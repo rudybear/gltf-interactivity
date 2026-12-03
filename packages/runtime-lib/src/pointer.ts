@@ -8,6 +8,7 @@
 // KHR_interactivity host-fed / runtime virtual pointers (asset capabilities,
 // extension-enabled flags, runtime limits, active camera pose, animation
 // control state, delay/event reference validity).
+import type { ObjectModelRegistry } from "@gltfi/kernel";
 import { assetCapabilityVersion, canWritePointer, gateObjectModelGet, resolveOmRef, defaultValue, getAnimationTimeRange, isReadOnlyPointer, mat4Compose, mat4Mul, readActiveCameraPointer, resolveCore21Pointer } from "@gltfi/kernel";
 import type { ActiveCameraProjection } from "@gltfi/kernel";
 import type { ValueType } from "@gltfi/kernel";
@@ -15,6 +16,9 @@ import type { ValueType } from "@gltfi/kernel";
 // Host state a pointer resolution may need beyond the raw glTF JSON —
 // supplied by the engine (see engine.ts's `rt.ptrGet`/`rt.ptrSet`).
 export interface PointerHost {
+  // Extension Object Model templates of this engine instance (kernel
+  // ObjectModelRegistry); absent => the default registry.
+  objectModelExtensions?: ObjectModelRegistry;
   gltf: any;
   isDelayActive(ref: string): boolean;
   isAnimationPlaying(animationIndex: number): boolean;
@@ -610,7 +614,7 @@ export function ptrGet(host: PointerHost, pointer: string, args: Record<string, 
     }
     return { value: core21.value, isValid: true };
   }
-  const gate = gateObjectModelGet(host.gltf, resolved, type);
+  const gate = gateObjectModelGet(host.gltf, resolved, type, host.objectModelExtensions);
   if (gate === null) {
     return { value: defaultRaw(type), isValid: false };
   }
@@ -647,7 +651,7 @@ export function ptrSet(host: PointerHost, pointer: string, args: Record<string, 
     return false;
   }
   // Spec pointer/set step 4 (see kernel pointer-write.ts).
-  if (!canWritePointer(resolved, type, (p) => resolvePointerValue(host.gltf, p), host.gltf)) {
+  if (!canWritePointer(resolved, type, (p) => resolvePointerValue(host.gltf, p), host.gltf, host.objectModelExtensions)) {
     return false;
   }
   const ok = setPointerValue(host.gltf, resolved, value);
@@ -701,7 +705,7 @@ export function ptrInterpPrepare(
     return null;
   }
   const { value, isValid } = resolvePointerValue(host.gltf, resolved);
-  if (!isValid || !valueMatchesType(value, type) || isReadOnlyPointer(resolved) || !canWritePointer(resolved, type, (p) => resolvePointerValue(host.gltf, p), host.gltf)) {
+  if (!isValid || !valueMatchesType(value, type) || isReadOnlyPointer(resolved) || !canWritePointer(resolved, type, (p) => resolvePointerValue(host.gltf, p), host.gltf, host.objectModelExtensions)) {
     return null;
   }
   const startValue = Array.isArray(value) ? value.map(Number) : [Number(value)];

@@ -258,6 +258,54 @@ describe.runIf(HAS_GODOT)("m.gd numeric-semantics parity (via harness.gd's eval_
   });
 });
 
+describe.runIf(HAS_GODOT)("engine.gd objectModelExtensions (instance-scoped extension Object Model templates)", () => {
+  const src = [
+    "extends RefCounted",
+    "var m",
+    "var rt",
+    "var V",
+    "var E",
+    "func build(_rt) -> void:",
+    "\trt = _rt",
+    "\tV = rt.vars([[\"v0\", rt.float_var(0.0)], [\"v1\", rt.float_var(0.0)], [\"v2\", rt.float_var(0.0)], [\"v3\", rt.float_var(0.0)], [\"v4\", rt.float_var(0.0)], [\"v5\", rt.float_var(0.0)]])",
+    "\tE = rt.events([])",
+    "\trt.on_start(__on_start_0)",
+    "func __on_start_0() -> void:",
+    "\tV.v0 = 1.0 if rt.ptr_set(\"/extensions/KHR_audio_emitter/sources/0/playing\", {}, \"bool\", true) else 0.0",
+    "\tV.v1 = 1.0 if rt.ptr_set(\"/extensions/KHR_audio_emitter/emitters/0/gain\", {}, \"float\", 0.25) else 0.0",
+    "\tV.v2 = 1.0 if rt.ptr_set(\"/extensions/KHR_audio_emitter/emitters/0/gain\", {}, \"float3\", [0.0, 0.0, 0.0]) else 0.0",
+    "\tV.v3 = 1.0 if rt.ptr_set(\"/extensions/KHR_audio_emitter/emitters.length\", {}, \"int\", 4.0) else 0.0",
+    "\tV.v4 = 1.0 if rt.ptr_set(\"/extensions/KHR_audio_emitter/sources/0/unknown\", {}, \"bool\", true) else 0.0",
+    "\tV.v5 = 1.0 if rt.ptr_get(\"/extensions/KHR_audio_emitter/emitters/0/gain\", {}, \"float\")[\"isValid\"] else 0.0",
+    ""
+  ].join("\n");
+  const gltf = { extensions: { KHR_audio_emitter: { emitters: [{ gain: 1 }], sources: [{}] } } };
+  const rows = [
+    { template: "/extensions/KHR_audio_emitter/sources/{}/playing", type: "bool", access: "rw", extension: "KHR_audio_emitter" },
+    { template: "/extensions/KHR_audio_emitter/emitters/{}/gain", type: "float", access: "rw", extension: "KHR_audio_emitter" },
+    { template: "/extensions/KHR_audio_emitter/emitters.length", type: "int", access: "ro", extension: "KHR_audio_emitter" }
+  ];
+  async function vars(h: AsyncHarness, object_model_extensions?: unknown): Promise<number[]> {
+    await h.request({ cmd: "load", source: src, gltf, bin_b64: null, object_model_extensions });
+    await h.request({ cmd: "start" });
+    const out: number[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      out.push(((await h.request({ cmd: "get_var", i })).data as unknown[])[0] as number);
+    }
+    return out;
+  }
+
+  it("registered pointers set/get, type-check and honour read-only; unregistered stay invalid; no leak across engines", async () => {
+    const h = new AsyncHarness();
+    try {
+      expect(await vars(h, rows)).toEqual([1, 1, 0, 0, 0, 1]);
+      expect(await vars(h)).toEqual([0, 0, 0, 0, 0, 0]);
+    } finally {
+      h.dispose();
+    }
+  });
+});
+
 describe.runIf(HAS_GODOT)("engine.gd end-to-end smoke test", () => {
   it("runs a hand-written compiled-module SOURCE STRING against a synthetic glTF document (rt.vars/on_start/set_var/ptr_set/ptr_get)", async () => {
     const src = [

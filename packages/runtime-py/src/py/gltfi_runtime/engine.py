@@ -137,7 +137,11 @@ class _VarStore:
 
 
 class Engine:
-    def __init__(self, setup, gltf=None, glb_bin=None, seed: float = _DEFAULT_SEED, on_pointer_set=None, active_camera=None):
+    def __init__(self, setup, gltf=None, glb_bin=None, seed: float = _DEFAULT_SEED, on_pointer_set=None, active_camera=None, object_model_extensions=None):
+        # `object_model_extensions`: list of {"template","type","access","extension"}
+        # dicts of draft / vendor Object Model templates (see pointer.py's
+        # build_om_extensions); instance-scoped, no module-level state.
+        self._om_extensions = ptr.build_om_extensions(object_model_extensions)
         self._var_types: list = []
         self._var_raw: list = []
         self._event_decls: list = []
@@ -157,6 +161,7 @@ class Engine:
 
         self._pointer_host = {
             "gltf": self._gltf,
+            "objectModelExtensions": self._om_extensions,
             "isDelayActive": lambda ref: self._scheduler.is_delay_active(ref),
             "isAnimationPlaying": lambda index: self._scheduler.is_animation_playing(index),
             "getAnimationPlayhead": lambda index: self._animation_playheads.get(
@@ -175,7 +180,7 @@ class Engine:
             # `setPointer` effect below), never through here.
             "killPointerInterp": lambda pointer: self._scheduler.kill_pointer_interp(pointer),
         }
-        self._accessor_host = {"gltf": self._gltf, "glbBin": self._glb_bin}
+        self._accessor_host = {"gltf": self._gltf, "glbBin": self._glb_bin, "objectModelExtensions": self._om_extensions}
 
         effects = {
             "fireFlow": lambda cont: cont(),

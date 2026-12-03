@@ -25,6 +25,8 @@
 import {
   type ActiveCamera,
   type ActiveCameraProjection,
+  type ObjectModelExtensions,
+  toObjectModelRegistry,
   applyAnimationAt,
   assertValidExtension,
   bufferViewsOf,
@@ -118,6 +120,11 @@ export type EngineOptions = {
   // engine leaves it again.
   eventBus?: EventBus;
   eventBusName?: string;
+  // Draft / vendor extension Object Model templates (rows or a prebuilt
+  // ObjectModelRegistry) this engine accepts for pointer/get, pointer/set,
+  // pointer/interpolate and KHR_animation_pointer. Instance-scoped; see
+  // @gltfi/kernel's object-model-table.ts. Mirrors createRuntime's option.
+  objectModelExtensions?: ObjectModelExtensions | null;
 };
 // KHR_node_selectability / KHR_node_hoverability entry points, additive
 // beyond the conformance-oriented EngineLike surface (the official corpus's
@@ -533,8 +540,10 @@ export function createEngine(setup: (rt: EngineBuilder) => void): EngineFactory 
       return randomState;
     }
 
+    const objectModelExtensions = toObjectModelRegistry(options.objectModelExtensions);
     const pointerHost: PointerHost = {
       gltf,
+      objectModelExtensions,
       isDelayActive: (ref) => scheduler.isDelayActive(ref),
       isAnimationPlaying: (index) => scheduler.isAnimationPlaying(index),
       getAnimationPlayhead: (index) => animationPlayheads.get(index) ?? { playhead: 0, virtualPlayhead: 0 },
@@ -560,7 +569,7 @@ export function createEngine(setup: (rt: EngineBuilder) => void): EngineFactory 
         cont();
       },
       applyAnimationSample(animationIndex, requestedTime) {
-        const result = applyAnimationAt({ gltf, glbBin, buffers }, animationIndex, requestedTime, (pointer, value) => {
+        const result = applyAnimationAt({ gltf, glbBin, buffers, objectModelExtensions }, animationIndex, requestedTime, (pointer, value) => {
           options.onPointerSet?.(pointer, value);
         });
         if (!result) {

@@ -10,7 +10,7 @@
 // Environment-neutral (no node/DOM imports).
 import { core21PointerInfo } from "./object-model-21.js";
 import { isExtrasPointer, resolveObjectModelEntry } from "./object-model-table.js";
-import type { OmEntry } from "./object-model-table.js";
+import type { ObjectModelRegistry, OmEntry } from "./object-model-table.js";
 
 // Properties no graph may write: every KHR_interactivity virtual pointer
 // (asset capabilities, limits, activeCamera, animation state, delay/event
@@ -69,7 +69,8 @@ export function canWritePointer(
   resolved: string,
   signature: string,
   resolve: (pointer: string) => { value: unknown; isValid: boolean },
-  gltf?: unknown
+  gltf?: unknown,
+  registry?: ObjectModelRegistry
 ): boolean {
   if (isReadOnlyPointer(resolved)) {
     return false;
@@ -85,7 +86,7 @@ export function canWritePointer(
   // template, address existing array elements, be mutable and have exactly
   // the configured type. Pointers into `extras` are left to the generic walk.
   if (gltf !== undefined && !isExtrasPointer(resolved)) {
-    const entry = resolveObjectModelEntry(gltf, resolved);
+    const entry = resolveObjectModelEntry(gltf, resolved, registry);
     if (!entry || entry.access !== "rw" || entry.type !== signature) {
       return false;
     }
@@ -116,11 +117,11 @@ export function canWritePointer(
 // (no template, index out of range) or the Object Model type differs from
 // the configured `signature`. Pointers into `extras` return "extras" so the
 // caller falls back to its generic walk.
-export function gateObjectModelGet(gltf: unknown, resolved: string, signature: string): OmEntry | "extras" | null {
+export function gateObjectModelGet(gltf: unknown, resolved: string, signature: string, registry?: ObjectModelRegistry): OmEntry | "extras" | null {
   if (isExtrasPointer(resolved)) {
     return "extras";
   }
-  const entry = resolveObjectModelEntry(gltf, resolved);
+  const entry = resolveObjectModelEntry(gltf, resolved, registry);
   // Compatibility shim: the pinned Khronos corpus (CoreReadOnlyPointers_
   // GetTests) still reads `/scene` as `int` (the scene index) although
   // ObjectModel.adoc types it `ref`; keep that read valid, writes stay `ref`.

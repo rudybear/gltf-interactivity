@@ -316,8 +316,63 @@ local function ptr_isExtrasPointer(resolved)
   return false
 end
 
-local function ptr_lookupObjectModelPointer(resolved)
-  return ptr_omByShape[ptr_omShape(resolved)]
+-- Extension Object Model templates (draft / vendor extensions): builds the
+-- instance-scoped shape -> entry map a host passes as
+-- `options.objectModelExtensions` (an array of
+-- { template, type, access, extension } tables). Mirrors kernel
+-- ObjectModelRegistry.register: malformed rows, rows shadowing a built-in
+-- template, rows outside /extensions/<extension>/ and KHR_interactivity rows
+-- raise an error; nothing is shared between engine instances.
+local PTR_OM_TYPES = {
+  bool = true, int = true, float = true, float2 = true, float3 = true, float4 = true, float4x4 = true, ref = true
+}
+local function ptr_omTemplateToShape(template)
+  if type(template) ~= "string" or template:sub(1, 1) ~= "/" or #template < 2 then
+    error("Object Model template must start with \"/\": " .. tostring(template))
+  end
+  local out = {}
+  for seg in (template:sub(2) .. "/"):gmatch("(.-)/") do
+    if seg == "" then error("Object Model template has an empty segment: " .. template) end
+    if seg:match("^%b{}$") or seg:match("^%b[]$") then seg = "#" end
+    out[#out + 1] = seg
+  end
+  return "/" .. table.concat(out, "/")
+end
+
+function ptr_buildOmExtensions(rows)
+  local out = {}
+  for _, row in ipairs(rows or {}) do
+    local ext = row.extension
+    if type(ext) ~= "string" or ext == "" then
+      error("Object Model row " .. tostring(row.template) .. " has no extension name")
+    end
+    if ext == "KHR_interactivity" then
+      error("KHR_interactivity pointers are runtime-defined and cannot be registered")
+    end
+    if not PTR_OM_TYPES[row.type] then
+      error("Object Model row " .. tostring(row.template) .. ": unsupported type " .. tostring(row.type))
+    end
+    if row.access ~= "rw" and row.access ~= "ro" then
+      error("Object Model row " .. tostring(row.template) .. ': access must be "rw" or "ro"')
+    end
+    local shape = ptr_omTemplateToShape(row.template)
+    if not shape:find("/extensions/" .. ext .. "/", 1, true) then
+      error("Object Model row " .. row.template .. " must sit under /extensions/" .. ext .. "/")
+    end
+    if ptr_omByShape[shape] then
+      error("Object Model row " .. row.template .. " shadows a built-in template")
+    end
+    if out[shape] and out[shape].extension ~= ext then
+      error("Object Model row " .. row.template .. " is already registered by " .. out[shape].extension)
+    end
+    out[shape] = { shape = shape, type = row.type, access = row.access, extension = ext }
+  end
+  return out
+end
+
+local function ptr_lookupObjectModelPointer(resolved, omExt)
+  local shape = ptr_omShape(resolved)
+  return ptr_omByShape[shape] or (omExt and omExt[shape]) or nil
 end
 
 -- JS-like `cur?.[token]` walk over decoded JSON: all-digit tokens address a
@@ -413,9 +468,9 @@ end
 -- Type-agnostic structural gate shared by pointer/get and pointer/set: the
 -- matched table entry, or nil when unresolvable (no template / index out of
 -- range / pointer under `extras`).
-function ptr_resolveObjectModelEntry(gltf, resolved)
+function ptr_resolveObjectModelEntry(gltf, resolved, omExt)
   if ptr_isExtrasPointer(resolved) then return nil end
-  local entry = ptr_lookupObjectModelPointer(resolved)
+  local entry = ptr_lookupObjectModelPointer(resolved, omExt)
   if not entry or not ptr_omIndicesInRange(gltf, resolved) then return nil end
   return entry
 end
@@ -423,9 +478,9 @@ end
 -- pointer/get gate (kernel gateObjectModelGet): the table entry, "extras"
 -- (generic walk), or nil when unresolvable or the type differs from `sig`.
 -- `/scene` may still be read as `int` (pinned Khronos corpus compatibility).
-local function ptr_gateObjectModelGet(gltf, resolved, sig)
+local function ptr_gateObjectModelGet(gltf, resolved, sig, omExt)
   if ptr_isExtrasPointer(resolved) then return "extras" end
-  local entry = ptr_resolveObjectModelEntry(gltf, resolved)
+  local entry = ptr_resolveObjectModelEntry(gltf, resolved, omExt)
   if entry and entry.shape == "/scene" and sig == "int" then return entry end
   if entry and entry.type == sig then return entry end
   return nil
@@ -1052,7 +1107,7 @@ local PTR_OPTIONAL_PARENT = {
   pbrMetallicRoughness = true, weights = true, translation = true, rotation = true, scale = true, extras = true
 }
 
-local function ptr_canWritePointer(gltf, resolved, sig)
+local function ptr_canWritePointer(gltf, resolved, sig, omExt)
   if ptr_isReadOnlyPointer(resolved) then return false end
   -- glTF 2.1 core pointers: strict declared type, must resolve (gating).
   local ty21 = om21_pointerInfo(resolved)
@@ -1064,7 +1119,7 @@ local function ptr_canWritePointer(gltf, resolved, sig)
   -- elements, be mutable and have exactly the configured type (`extras`
   -- pointers are left to the generic walk below).
   if not ptr_isExtrasPointer(resolved) then
-    local entry = ptr_resolveObjectModelEntry(gltf, resolved)
+    local entry = ptr_resolveObjectModelEntry(gltf, resolved, omExt)
     if not entry or entry.access ~= "rw" or entry.type ~= sig then return false end
   end
   local raw = {}
@@ -1236,7 +1291,7 @@ function ptr_ptrGet(host, pointer, args, t)
       return v21, true
     end
   end
-  local gate = ptr_gateObjectModelGet(host.gltf, resolved, t)
+  local gate = ptr_gateObjectModelGet(host.gltf, resolved, t, host.objectModelExtensions)
   if gate == nil then
     return ptr_defaultRaw(t), false
   end
@@ -1269,7 +1324,7 @@ function ptr_ptrSet(host, pointer, args, t, value)
   local resolved = ptr_buildEffectivePointer(pointer, args)
   if resolved == nil then return false end
   -- Spec pointer/set step 4 (kernel pointer-write.ts canWritePointer).
-  if not ptr_canWritePointer(host.gltf, resolved, t) then return false end
+  if not ptr_canWritePointer(host.gltf, resolved, t, host.objectModelExtensions) then return false end
   local ok = ptr_setPointerValue(host.gltf, resolved, value)
   if ok then
     -- Spec pointer/set step 5: kill any in-flight pointer/interpolate
@@ -1313,7 +1368,7 @@ function ptr_ptrInterpPrepare(host, pointer, args, t)
   if resolved == nil then return nil end
   local value, isValid = ptr_resolvePointerValue(host.gltf, resolved)
   if not isValid or not ptr_valueMatchesType(value, t) or ptr_isReadOnlyPointer(resolved)
-    or not ptr_canWritePointer(host.gltf, resolved, t) then return nil end
+    or not ptr_canWritePointer(host.gltf, resolved, t, host.objectModelExtensions) then return nil end
   local startValue
   if type(value) == "table" then
     startValue = {}

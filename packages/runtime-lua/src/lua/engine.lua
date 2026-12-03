@@ -113,8 +113,13 @@ function CreateEngine(setup)
       return randomState
     end
 
+    -- Draft / vendor extension Object Model templates of THIS engine
+    -- instance (options.objectModelExtensions = array of
+    -- { template, type, access, extension }); see ptr_buildOmExtensions.
+    local omExtensions = ptr_buildOmExtensions(options.objectModelExtensions)
     local pointerHost = {
       gltf = gltf,
+      objectModelExtensions = omExtensions,
       isDelayActive = function(ref) return scheduler.isDelayActive(ref) end,
       isAnimationPlaying = function(index) return scheduler.isAnimationPlaying(index) end,
       getAnimationPlayhead = function(index)
@@ -131,7 +136,7 @@ function CreateEngine(setup)
       -- above), never through here.
       killPointerInterp = function(pointer) scheduler.killPointerInterp(pointer) end
     }
-    local accessorHost = { gltf = gltf, glbBin = glbBin }
+    local accessorHost = { gltf = gltf, glbBin = glbBin, objectModelExtensions = omExtensions }
 
     local effects = {
       fireFlow = function(cont) cont() end,

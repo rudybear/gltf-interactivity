@@ -328,7 +328,7 @@ public static class Animation
         return decoded;
     }
 
-    private static ChannelPlan? BuildChannelPlan(JsonNode? gltf, byte[]? glbBin, DocCache cache, JsonObject sampler, JsonObject target)
+    private static ChannelPlan? BuildChannelPlan(JsonNode? gltf, byte[]? glbBin, DocCache cache, JsonObject sampler, JsonObject target, IReadOnlyDictionary<string, Pointer.OmEntry>? omExt)
     {
         var path = JsonUtil.AsString(JsonUtil.GetChild(target, "path"));
         if (path == null)
@@ -337,7 +337,7 @@ public static class Animation
         }
         if (path == "pointer")
         {
-            return BuildPointerChannelPlan(gltf, glbBin, cache, sampler, target);
+            return BuildPointerChannelPlan(gltf, glbBin, cache, sampler, target, omExt);
         }
         // glTF 2.1 `visible` target (STEP only, SCALAR uint8, nonzero = true):
         // skipped (counted) unless minVersion >= 2.1.
@@ -388,14 +388,14 @@ public static class Animation
     // mutable property of a supported type whose enclosing object exists; the
     // output accessor must match the type (bool: STEP + unsigned byte);
     // anything else skips the channel. Mirrors kernel buildPointerChannelPlan.
-    private static ChannelPlan? BuildPointerChannelPlan(JsonNode? gltf, byte[]? glbBin, DocCache cache, JsonObject sampler, JsonObject target)
+    private static ChannelPlan? BuildPointerChannelPlan(JsonNode? gltf, byte[]? glbBin, DocCache cache, JsonObject sampler, JsonObject target, IReadOnlyDictionary<string, Pointer.OmEntry>? omExt)
     {
         var pointer = JsonUtil.AsString(JsonUtil.GetChild(JsonUtil.GetChild(JsonUtil.GetChild(target, "extensions"), "KHR_animation_pointer"), "pointer"));
         if (pointer == null || target.ContainsKey("node"))
         {
             return null;
         }
-        var entry = Pointer.ResolveObjectModelEntry(gltf, pointer);
+        var entry = Pointer.ResolveObjectModelEntry(gltf, pointer, omExt);
         if (entry == null || entry.Access != "rw")
         {
             return null;
@@ -539,7 +539,7 @@ public static class Animation
         return value;
     }
 
-    private static AnimationPlan GetAnimationPlan(JsonNode? gltf, byte[]? glbBin, DocCache cache, int animationIndex, JsonObject animation)
+    private static AnimationPlan GetAnimationPlan(JsonNode? gltf, byte[]? glbBin, DocCache cache, int animationIndex, JsonObject animation, IReadOnlyDictionary<string, Pointer.OmEntry>? omExt)
     {
         if (cache.Plans.TryGetValue(animationIndex, out var cached))
         {
@@ -561,7 +561,7 @@ public static class Animation
                 {
                     continue; // structurally invalid channel: ignored, not a data failure
                 }
-                var cp = BuildChannelPlan(gltf, glbBin, cache, sampler, target);
+                var cp = BuildChannelPlan(gltf, glbBin, cache, sampler, target, omExt);
                 if (cp != null)
                 {
                     plan.Channels.Add(cp);
@@ -763,7 +763,7 @@ public static class Animation
     // keyframe lookup + interpolation. Mirrors kernel applyAnimationAt.
     public static (double T, bool WroteAny, int SkippedChannels)? ApplyAnimationAt(
         JsonNode? gltf, byte[]? glbBin, int animationIndex, double requested,
-        Action<string, object>? onChannelWrite)
+        Action<string, object>? onChannelWrite, IReadOnlyDictionary<string, Pointer.OmEntry>? omExt = null)
     {
         var animation = ArrayObj(gltf, "animations", animationIndex);
         if (animation == null)
@@ -775,7 +775,7 @@ public static class Animation
         {
             return null;
         }
-        var plan = GetAnimationPlan(gltf, glbBin, cache, animationIndex, animation);
+        var plan = GetAnimationPlan(gltf, glbBin, cache, animationIndex, animation, omExt);
         double t = EffectiveAnimationTime(requested, plan.MaxTime);
         bool wroteAny = false;
         foreach (var channel in plan.Channels)

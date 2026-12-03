@@ -20,7 +20,15 @@
 
 export type OmType = "bool" | "int" | "float" | "float2" | "float3" | "float4" | "float4x4" | "float[]" | "ref";
 export type OmAccess = "rw" | "ro";
-export type OmEntry = { shape: string; type: OmType; access: OmAccess };
+// `extension` is set on rows registered through ObjectModelRegistry (draft /
+// vendor extensions); built-in rows leave it undefined.
+export type OmEntry = { shape: string; type: OmType; access: OmAccess; extension?: string };
+// A host-supplied extension Object Model row: same facts as a built-in row
+// (template, type, read/write) plus the owning extension name. `template`
+// uses the specification's `{}` / `[]` placeholders for array indices, e.g.
+// "/extensions/KHR_audio_emitter/sources/{}/gain". `extension` may be omitted
+// when the registration supplies it (`{ extension }`).
+export type OmExtensionRow = { template: string; type: OmType; access: OmAccess; extension?: string };
 
 // Shapes use `#` for every `{}` / `[]` template segment.
 const TEXTURE_SLOTS: string[] = [
@@ -172,10 +180,165 @@ export function isExtrasPointer(resolved: string): boolean {
   return splitPointer(resolved).includes("extras");
 }
 
-// Looks a resolved pointer up in the table by shape; null when no Object
-// Model template matches.
-export function lookupObjectModelPointer(resolved: string): OmEntry | null {
-  return BY_SHAPE.get(omShape(resolved)) ?? null;
+const OM_TYPES = new Set<string>(["bool", "int", "float", "float2", "float3", "float4", "float4x4", "ref"]);
+const SEGMENT_PLACEHOLDER = /^(\{[^{}/]*\}|\[[^\[\]/]*\])$/;
+
+// Converts a row template ("/a/{}/b/[]/c") to the table's shape form
+// ("/a/#/b/#/c"). Throws on a malformed template.
+export function omTemplateToShape(template: string): string {
+  if (typeof template !== "string" || !template.startsWith("/") || template.length < 2) {
+    throw new Error(`Object Model template must be a JSON-pointer-like string starting with "/": ${JSON.stringify(template)}`);
+  }
+  const segments = template.slice(1).split("/");
+  return "/" + segments.map((seg) => {
+    if (seg === "") {
+      throw new Error(`Object Model template has an empty segment: ${template}`);
+    }
+    return SEGMENT_PLACEHOLDER.test(seg) ? "#" : seg;
+  }).join("/");
+}
+
+// Instance-scoped set of extension Object Model templates, consulted AFTER
+// the built-in table. Ratified KHR extensions belong in the built-in table
+// (object-model-table.ts); draft or vendor extensions are registered by the
+// host, per runtime/validator instance (pass `objectModelExtensions: rows`
+// to createRuntime / InteractivityRuntime / the engine factory / the
+// verifier) or, for process-wide use, through the default registry
+// (registerObjectModelTemplates).
+//
+// Registered rows resolve, type-check and enforce read-only exactly like
+// built-in ones; anything unregistered stays invalid. A template may not
+// shadow a built-in row or another extension's row, must live under
+// `/extensions/<extension>/` (anywhere in the path) and may not belong to
+// KHR_interactivity (virtual pointers are the runtime's own).
+export class ObjectModelRegistry {
+  private readonly byShape = new Map<string, OmEntry>();
+
+  constructor(rows?: readonly OmExtensionRow[]) {
+    if (rows) {
+      this.register(rows);
+    }
+  }
+
+  // Adds rows. `options.extension` is the default owner of rows that omit
+  // `extension`. Atomic: nothing is added when any row is invalid. Returns
+  // a function that removes exactly these rows again.
+  register(rows: readonly OmExtensionRow[], options: { extension?: string } = {}): () => void {
+    const staged: OmEntry[] = [];
+    for (const row of rows) {
+      const extension = row.extension ?? options.extension;
+      if (typeof extension !== "string" || extension === "") {
+        throw new Error(`Object Model row ${JSON.stringify(row.template)} has no extension name`);
+      }
+      if (extension === "KHR_interactivity") {
+        throw new Error("KHR_interactivity pointers are runtime-defined and cannot be registered");
+      }
+      if (!OM_TYPES.has(row.type)) {
+        throw new Error(`Object Model row ${row.template}: unsupported type ${JSON.stringify(row.type)}`);
+      }
+      if (row.access !== "rw" && row.access !== "ro") {
+        throw new Error(`Object Model row ${row.template}: access must be "rw" or "ro"`);
+      }
+      const shape = omTemplateToShape(row.template);
+      if (!shape.includes(`/extensions/${extension}/`)) {
+        throw new Error(`Object Model row ${row.template} must sit under /extensions/${extension}/`);
+      }
+      if (BY_SHAPE.has(shape)) {
+        throw new Error(`Object Model row ${row.template} shadows a built-in template`);
+      }
+      const existing = this.byShape.get(shape);
+      if (existing && existing.extension !== extension) {
+        throw new Error(`Object Model row ${row.template} is already registered by ${existing.extension}`);
+      }
+      staged.push({ shape, type: row.type, access: row.access, extension });
+    }
+    for (const entry of staged) {
+      this.byShape.set(entry.shape, entry);
+    }
+    return () => {
+      for (const entry of staged) {
+        if (this.byShape.get(entry.shape) === entry) {
+          this.byShape.delete(entry.shape);
+        }
+      }
+    };
+  }
+
+  // Removes every row of `extension`; returns how many were removed.
+  unregister(extension: string): number {
+    let removed = 0;
+    for (const [shape, entry] of [...this.byShape]) {
+      if (entry.extension === extension) {
+        this.byShape.delete(shape);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+
+  clear(): void {
+    this.byShape.clear();
+  }
+
+  lookup(shape: string): OmEntry | undefined {
+    return this.byShape.get(shape);
+  }
+
+  get size(): number {
+    return this.byShape.size;
+  }
+
+  entries(): OmEntry[] {
+    return [...this.byShape.values()].sort((a, b) => (a.shape < b.shape ? -1 : a.shape > b.shape ? 1 : 0));
+  }
+}
+
+// What every entry point accepts as "the extension rows": a registry, a plain
+// row list (compiled once per call site by toObjectModelRegistry), or
+// nothing (the default registry).
+export type ObjectModelExtensions = ObjectModelRegistry | readonly OmExtensionRow[];
+
+export function createObjectModelRegistry(rows?: readonly OmExtensionRow[]): ObjectModelRegistry {
+  return new ObjectModelRegistry(rows);
+}
+
+// Process-wide registry used when a runtime / validator is given no
+// `objectModelExtensions`. Empty unless the host registers into it; prefer
+// per-instance rows, which never touch it.
+const defaultRegistry = new ObjectModelRegistry();
+
+export function getDefaultObjectModelRegistry(): ObjectModelRegistry {
+  return defaultRegistry;
+}
+
+// Registers draft / vendor extension templates into the default registry (or
+// `options.registry`). Returns an unregister function.
+export function registerObjectModelTemplates(
+  rows: readonly OmExtensionRow[],
+  options: { extension?: string; registry?: ObjectModelRegistry } = {}
+): () => void {
+  return (options.registry ?? defaultRegistry).register(rows, { extension: options.extension });
+}
+
+export function unregisterObjectModelTemplates(extension: string, registry: ObjectModelRegistry = defaultRegistry): number {
+  return registry.unregister(extension);
+}
+
+// Normalizes the `objectModelExtensions` option: rows are compiled into a
+// fresh instance registry (no global state); a registry is used as given;
+// undefined / null selects the default registry.
+export function toObjectModelRegistry(source: ObjectModelExtensions | null | undefined): ObjectModelRegistry {
+  if (source === undefined || source === null) {
+    return defaultRegistry;
+  }
+  return source instanceof ObjectModelRegistry ? source : new ObjectModelRegistry(source);
+}
+
+// Looks a resolved pointer up in the built-in table by shape, then in the
+// extension registry; null when no Object Model template matches.
+export function lookupObjectModelPointer(resolved: string, registry: ObjectModelRegistry = defaultRegistry): OmEntry | null {
+  const shape = omShape(resolved);
+  return BY_SHAPE.get(shape) ?? registry.lookup(shape) ?? null;
 }
 
 // Rule 2: every index token addresses an element that exists. `weights/N` is
@@ -278,11 +441,11 @@ export function resolveOmRef(gltf: any, resolved: string): { value: string; isVa
 // Type-agnostic structural gate shared by pointer/get and pointer/set.
 // Returns the matched table entry, or null when the pointer is unresolvable
 // (no template, or an index outside its array).
-export function resolveObjectModelEntry(gltf: any, resolved: string): OmEntry | null {
+export function resolveObjectModelEntry(gltf: any, resolved: string, registry: ObjectModelRegistry = defaultRegistry): OmEntry | null {
   if (isExtrasPointer(resolved)) {
     return null;
   }
-  const entry = lookupObjectModelPointer(resolved);
+  const entry = lookupObjectModelPointer(resolved, registry);
   if (!entry || !omIndicesInRange(gltf, resolved)) {
     return null;
   }

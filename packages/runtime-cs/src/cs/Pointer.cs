@@ -22,6 +22,8 @@ namespace GltfiRuntime;
 public sealed class PointerHost
 {
     public JsonNode? Gltf;
+    // Extension Object Model templates of this engine instance (Pointer.BuildOmExtensions).
+    public IReadOnlyDictionary<string, Pointer.OmEntry>? OmExtensions;
     public Func<string, bool>? IsDelayActive;
     public Func<int, bool>? IsAnimationPlaying;
     public Func<int, (double Playhead, double VirtualPlayhead)>? GetAnimationPlayhead;
@@ -219,7 +221,93 @@ public static class Pointer
     //      are checked by the weights resolvers, `.length` is always defined).
     //   3. The template's type must equal the node's configured type, and a
     //      pointer/set target must be "rw".
-    public sealed record OmEntry(string Shape, string Type, string Access);
+    public sealed record OmEntry(string Shape, string Type, string Access)
+    {
+        // Owning extension of a registered (draft / vendor) row; null for built-in rows.
+        public string? Extension { get; init; }
+    }
+
+    // A host-supplied extension Object Model row (draft / vendor extensions):
+    // `Template` uses the spec's `{}` / `[]` placeholders, `Type` is an Object
+    // Model type ("bool" | "int" | "float" | "float2" | "float3" | "float4" |
+    // "float4x4" | "ref"), `Access` is "rw" or "ro". Passed to the Engine
+    // constructor (instance-scoped; no static state).
+    public sealed record OmExtensionRow(string Template, string Type, string Access, string Extension);
+
+    private static readonly HashSet<string> OmTypes = new(StringComparer.Ordinal)
+    {
+        "bool", "int", "float", "float2", "float3", "float4", "float4x4", "ref"
+    };
+
+    public static string OmTemplateToShape(string template)
+    {
+        if (string.IsNullOrEmpty(template) || template[0] != '/' || template.Length < 2)
+        {
+            throw new ArgumentException("Object Model template must start with \"/\": " + template);
+        }
+        var segs = template.Substring(1).Split('/');
+        for (var i = 0; i < segs.Length; i++)
+        {
+            var seg = segs[i];
+            if (seg.Length == 0)
+            {
+                throw new ArgumentException("Object Model template has an empty segment: " + template);
+            }
+            if (seg.Length >= 2 && ((seg[0] == '{' && seg[^1] == '}') || (seg[0] == '[' && seg[^1] == ']'))
+                && seg.IndexOfAny(new[] { '{', '}', '[', ']' }, 1, seg.Length - 2) < 0)
+            {
+                segs[i] = "#";
+            }
+        }
+        return "/" + string.Join("/", segs);
+    }
+
+    // Mirrors kernel ObjectModelRegistry.register: malformed rows, rows shadowing
+    // a built-in template, rows outside /extensions/<extension>/ and
+    // KHR_interactivity rows throw ArgumentException; nothing is shared between
+    // engine instances.
+    public static IReadOnlyDictionary<string, OmEntry> BuildOmExtensions(IEnumerable<OmExtensionRow>? rows)
+    {
+        var map = new Dictionary<string, OmEntry>(StringComparer.Ordinal);
+        if (rows == null)
+        {
+            return map;
+        }
+        foreach (var row in rows)
+        {
+            if (string.IsNullOrEmpty(row.Extension))
+            {
+                throw new ArgumentException("Object Model row " + row.Template + " has no extension name");
+            }
+            if (row.Extension == "KHR_interactivity")
+            {
+                throw new ArgumentException("KHR_interactivity pointers are runtime-defined and cannot be registered");
+            }
+            if (!OmTypes.Contains(row.Type))
+            {
+                throw new ArgumentException("Object Model row " + row.Template + ": unsupported type " + row.Type);
+            }
+            if (row.Access != "rw" && row.Access != "ro")
+            {
+                throw new ArgumentException("Object Model row " + row.Template + ": access must be \"rw\" or \"ro\"");
+            }
+            var shape = OmTemplateToShape(row.Template);
+            if (!shape.Contains("/extensions/" + row.Extension + "/", StringComparison.Ordinal))
+            {
+                throw new ArgumentException("Object Model row " + row.Template + " must sit under /extensions/" + row.Extension + "/");
+            }
+            if (OmByShape.ContainsKey(shape))
+            {
+                throw new ArgumentException("Object Model row " + row.Template + " shadows a built-in template");
+            }
+            if (map.TryGetValue(shape, out var existing) && existing.Extension != row.Extension)
+            {
+                throw new ArgumentException("Object Model row " + row.Template + " is already registered by " + existing.Extension);
+            }
+            map[shape] = new OmEntry(shape, row.Type, row.Access) { Extension = row.Extension };
+        }
+        return map;
+    }
 
     private static readonly Dictionary<string, OmEntry> OmByShape = BuildOmIndex();
 
@@ -250,8 +338,15 @@ public static class Pointer
 
     public static bool IsExtrasPointer(string resolved) => SplitTokens(resolved).Contains("extras");
 
-    public static OmEntry? LookupObjectModelPointer(string resolved) =>
-        OmByShape.TryGetValue(OmShape(resolved), out var e) ? e : null;
+    public static OmEntry? LookupObjectModelPointer(string resolved, IReadOnlyDictionary<string, OmEntry>? omExt = null)
+    {
+        var shape = OmShape(resolved);
+        if (OmByShape.TryGetValue(shape, out var e))
+        {
+            return e;
+        }
+        return omExt != null && omExt.TryGetValue(shape, out var x) ? x : null;
+    }
 
     public static bool OmIndicesInRange(JsonNode? gltf, string resolved)
     {
@@ -369,13 +464,13 @@ public static class Pointer
 
     // Type-agnostic structural gate shared by pointer/get and pointer/set:
     // the matched entry, or null when unresolvable.
-    public static OmEntry? ResolveObjectModelEntry(JsonNode? gltf, string resolved)
+    public static OmEntry? ResolveObjectModelEntry(JsonNode? gltf, string resolved, IReadOnlyDictionary<string, OmEntry>? omExt = null)
     {
         if (IsExtrasPointer(resolved))
         {
             return null;
         }
-        var entry = LookupObjectModelPointer(resolved);
+        var entry = LookupObjectModelPointer(resolved, omExt);
         if (entry == null || !OmIndicesInRange(gltf, resolved))
         {
             return null;
@@ -388,7 +483,7 @@ public static class Pointer
     // from `signature`; `extras` is set for pointers under an `extras` object
     // (caller falls back to the generic walk). Compatibility shim: `/scene` is
     // still read as `int` by the pinned Khronos corpus; writes stay `ref`.
-    private static bool GateObjectModelGet(JsonNode? gltf, string resolved, string signature, out bool extras)
+    private static bool GateObjectModelGet(JsonNode? gltf, string resolved, string signature, out bool extras, IReadOnlyDictionary<string, OmEntry>? omExt = null)
     {
         extras = false;
         if (IsExtrasPointer(resolved))
@@ -396,7 +491,7 @@ public static class Pointer
             extras = true;
             return true;
         }
-        var entry = ResolveObjectModelEntry(gltf, resolved);
+        var entry = ResolveObjectModelEntry(gltf, resolved, omExt);
         if (entry != null && entry.Shape == "/scene" && signature == "int")
         {
             return true;
@@ -1316,7 +1411,7 @@ public static class Pointer
     private static readonly HashSet<string> OptionalParentTokens = new() { "pbrMetallicRoughness", "weights", "translation", "rotation", "scale", "extras" };
 
     // kernel pointer-write.ts canWritePointer.
-    private static bool CanWritePointer(JsonNode? gltf, string resolved, string signature)
+    private static bool CanWritePointer(JsonNode? gltf, string resolved, string signature, IReadOnlyDictionary<string, OmEntry>? omExt = null)
     {
         if (IsReadOnlyPointer(resolved))
         {
@@ -1333,7 +1428,7 @@ public static class Pointer
         // have exactly the configured type. `extras` pointers use the generic walk.
         if (gltf != null && !IsExtrasPointer(resolved))
         {
-            var entry = ResolveObjectModelEntry(gltf, resolved);
+            var entry = ResolveObjectModelEntry(gltf, resolved, omExt);
             if (entry == null || entry.Access != "rw" || entry.Type != signature)
             {
                 return false;
@@ -1508,7 +1603,7 @@ public static class Pointer
             return new PtrResult(core21.Value, true);
         }
         // Object Model table gate (spec pointer/get step 4).
-        if (!GateObjectModelGet(host.Gltf, resolved, t, out var omExtras))
+        if (!GateObjectModelGet(host.Gltf, resolved, t, out var omExtras, host.OmExtensions))
         {
             return new PtrResult(DefaultRaw(t), false);
         }
@@ -1567,7 +1662,7 @@ public static class Pointer
             return false;
         }
         // Spec pointer/set step 4 (kernel pointer-write.ts).
-        if (!CanWritePointer(host.Gltf, resolved, t))
+        if (!CanWritePointer(host.Gltf, resolved, t, host.OmExtensions))
         {
             return false;
         }
@@ -1627,7 +1722,7 @@ public static class Pointer
             return null;
         }
         var result = ResolvePointerValue(host.Gltf, resolved);
-        if (!result.IsValid || !ValueMatchesType(result.Value, t) || IsReadOnlyPointer(resolved) || !CanWritePointer(host.Gltf, resolved, t))
+        if (!result.IsValid || !ValueMatchesType(result.Value, t) || IsReadOnlyPointer(resolved) || !CanWritePointer(host.Gltf, resolved, t, host.OmExtensions))
         {
             return null;
         }

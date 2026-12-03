@@ -239,7 +239,7 @@ def _build_pointer_channel_plan(host: dict, cache: dict, sampler: dict, target: 
     if not isinstance(pointer, str) or target.get("node") is not None:
         return None
     gltf = host.get("gltf")
-    entry = resolve_object_model_entry(gltf, pointer)
+    entry = resolve_object_model_entry(gltf, pointer, host.get("objectModelExtensions"))
     if entry is None or entry["access"] != "rw":
         return None
     etype = entry["type"]
