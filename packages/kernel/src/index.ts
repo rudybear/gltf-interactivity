@@ -14,3 +14,4 @@ export * from "./pointer-write.js";
 export * from "./active-camera.js";
 export * from "./event-bus.js";
 export * from "./validate.js";
+export * from "./overload-doc.js";

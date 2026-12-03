@@ -16,10 +16,10 @@ describe("OP_REGISTRY", () => {
 
   it("every overload row's generic sockets are internally consistent (no row mixes a stray family member)", () => {
     // Sanity check on the data itself, independent of resolveOverload: every
-    // declared socket type is either a known TypeSig or one of F/V/M/T.
+    // declared socket type is either a known TypeSig or one of F/N/M/T.
     const known = new Set([
       "bool", "int", "float", "float2", "float3", "float4",
-      "float2x2", "float3x3", "float4x4", "ref", "custom", "F", "V", "M", "T"
+      "float2x2", "float3x3", "float4x4", "ref", "custom", "F", "N", "M", "T"
     ]);
     for (const spec of OP_REGISTRY.values()) {
       for (const row of spec.overloads) {
@@ -88,22 +88,52 @@ describe("resolveOverload", () => {
     expect(resolveOverload("math/select", { condition: "bool", a: "float", b: "int" })).toBeUndefined();
   });
 
-  it("math/transform pairs a V with a matching square matrix per the DESIGN DOC's claim -- but the interpreter only ever implements float4x4, not float2x2/float3x3", () => {
-    // This encodes a real doc-vs-interpreter discrepancy (see registry.ts
-    // comment on math/transform): packages/runtime/src/interpreter.ts's
-    // "math/transform" case picks whichever operand has array length 16 as
-    // the matrix and treats the other as the vector; it never handles
-    // float2+float2x2 or float3+float3x3 pairs, and the single conformance
-    // test for this op (external/glTF-Test-Assets-Interactivity/Tests/
-    // Interactivity/math/transform) only exercises float4x4+float3/float4.
-    expect(resolveOverload("math/transform", { a: "float3", b: "float3x3" })).toBeUndefined();
-    expect(resolveOverload("math/transform", { a: "float2", b: "float2x2" })).toBeUndefined();
+  it("math/transform has exactly the spec's three vector/matrix pairs, vector first (spec L1652-L1683)", () => {
+    expect(resolveOverload("math/transform", { a: "float2", b: "float2x2" })?.outputs).toEqual({ value: "float2" });
+    expect(resolveOverload("math/transform", { a: "float3", b: "float3x3" })?.outputs).toEqual({ value: "float3" });
+    expect(resolveOverload("math/transform", { a: "float4", b: "float4x4" })?.outputs).toEqual({ value: "float4" });
+    // Mismatched dimensions, a float3 by a float4x4, and the matrix-first order are NOT spec overloads.
+    expect(resolveOverload("math/transform", { a: "float3", b: "float4x4" })).toBeUndefined();
+    expect(resolveOverload("math/transform", { a: "float2", b: "float3x3" })).toBeUndefined();
+    expect(resolveOverload("math/transform", { a: "float4x4", b: "float4" })).toBeUndefined();
+  });
 
-    const withVectorFirst = resolveOverload("math/transform", { a: "float3", b: "float4x4" });
-    expect(withVectorFirst?.outputs).toEqual({ value: "float3" });
+  it("floatN-only ops (trig, exp, smoothStep, ...) reject matrices (spec L1091-L1476, L816)", () => {
+    for (const op of ["math/sin", "math/sqrt", "math/exp", "math/rad", "math/cbrt", "math/smoothStep"]) {
+      const probe = op === "math/smoothStep" ? { a: "float2x2", b: "float2x2", c: "float2x2" } : { a: "float2x2" };
+      expect(resolveOverload(op, probe), op).toBeUndefined();
+    }
+    expect(resolveOverload("math/sin", { a: "float3" })?.outputs).toEqual({ value: "float3" });
+    expect(resolveOverload("math/pow", { a: "float4x4", b: "float4x4" })).toBeUndefined();
+  });
 
-    const withMatrixFirst = resolveOverload("math/transform", { a: "float4x4", b: "float4" });
-    expect(withMatrixFirst?.outputs).toEqual({ value: "float4" });
+  it("math/isNaN and math/isInf take a scalar float only (spec L923-L952)", () => {
+    expect(resolveOverload("math/isNaN", { a: "float" })?.outputs).toEqual({ value: "bool" });
+    expect(resolveOverload("math/isNaN", { a: "float3" })).toBeUndefined();
+    expect(resolveOverload("math/isInf", { a: "float2x2" })).toBeUndefined();
+  });
+
+  it("math/slerp is float2/float3 only; float4 quaternions use math/quatSlerp (spec L1684, L2226)", () => {
+    expect(resolveOverload("math/slerp", { a: "float2", b: "float2", c: "float" })?.outputs).toEqual({ value: "float2" });
+    expect(resolveOverload("math/slerp", { a: "float3", b: "float3", c: "float" })?.outputs).toEqual({ value: "float3" });
+    expect(resolveOverload("math/slerp", { a: "float4", b: "float4", c: "float" })).toBeUndefined();
+    expect(resolveOverload("math/quatSlerp", { a: "float4", b: "float4", c: "float" })?.outputs).toEqual({ value: "float4" });
+  });
+
+  it("math/mix's coefficient has the same type as a and b (spec L803)", () => {
+    expect(resolveOverload("math/mix", { a: "float3", b: "float3", c: "float3" })?.outputs).toEqual({ value: "float3" });
+    expect(resolveOverload("math/mix", { a: "float3", b: "float3", c: "float" })).toBeUndefined();
+  });
+
+  it("math/length, normalize and dot accept scalar float as well as vectors (floatN, spec L1485/L1526/L1552)", () => {
+    expect(resolveOverload("math/length", { a: "float" })?.outputs).toEqual({ value: "float" });
+    expect(resolveOverload("math/normalize", { a: "float" })?.outputs).toEqual({ value: "float", isValid: "bool" });
+    expect(resolveOverload("math/dot", { a: "float4", b: "float4" })?.outputs).toEqual({ value: "float" });
+    expect(resolveOverload("math/length", { a: "float2x2" })).toBeUndefined();
+  });
+
+  it("math/matDecompose has no isValid output (spec L1884)", () => {
+    expect(Object.keys(resolveOverload("math/matDecompose", { a: "float4x4" })?.outputs ?? {})).toEqual(["translation", "rotation", "scale"]);
   });
 
   it("math/matMul resolves generically across all three matrix sizes", () => {

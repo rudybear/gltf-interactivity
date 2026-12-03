@@ -5,14 +5,22 @@ Consumers: IR validation (`@gltfi/ir`), overload resolution in both transpiler d
 emit/parse socket naming, and the graph validator (`@gltfi/verify`). The interpreter may
 assert against it but keeps its own dispatch.
 
+**The KHR_interactivity specification is authoritative** (`Specification.adoc`,
+KhronosGroup/glTF @895b1e2). The registry is pinned to it by
+`packages/kernel/test/spec-conformance.test.ts`, which holds a table of every operation's
+overload signatures, configuration, flow sockets and dynamic-socket kind transcribed from the
+spec tables (with spec line numbers), so any drift fails `pnpm test`. The three operations that
+the spec does not define itself come from other extensions and carry `extension` (below).
+
 ## Schema
 
 ```ts
 type TypeSig = "bool"|"int"|"float"|"float2"|"float3"|"float4"|"float2x2"|"float3x3"|"float4x4"|"ref"|"custom";
 // Generic placeholders used in overload rows:
-//   F  = float | float2 | float3 | float4 | float2x2 | float3x3 | float4x4  (component-wise float family)
-//   V  = float2 | float3 | float4                                            (vectors)
-//   M  = float2x2 | float3x3 | float4x4                                      (matrices)
+// These mirror the spec's own placeholders (Specification.adoc L418):
+//   N  = float | float2 | float3 | float4                                    (spec `floatN`)
+//   M  = float2x2 | float3x3 | float4x4                                      (spec `floatNxN`)
+//   F  = N | M                                                               (spec "`floatN` or `floatNxN`")
 //   T  = any value type (incl. ref/custom)
 // All generic sockets of one node must resolve to the SAME concrete type.
 
@@ -41,36 +49,40 @@ interface OpSpec {
         | "volatile"                     // math/random (never merge across sites)
         | "flow";                        // has flow sockets (not a value op)
   stateKind?: "doN"|"multiGate"|"waitAll"|"throttle"|"for"|"delay";
-  extension?: string;                    // KHR_node_selectability / KHR_node_hoverability events
+  extension?: string;                    // set ONLY on ops defined by another extension, not by
+                                         // KHR_interactivity: KHR_node_selectability (event/onSelect),
+                                         // KHR_node_hoverability (event/onHoverIn, event/onHoverOut)
 }
 ```
 
-## Catalog (from Specification.adoc; ~113 core op names + 3 extension events)
+## Catalog (from Specification.adoc; 135 core op names + 3 extension events)
 
-Counts per category and required op names. Signature details for each op are transcribed
-from the interpreter's dispatch (`packages/runtime/src/interpreter.ts`) which is
-conformance-tested; on any doubt the interpreter's behavior wins over this doc.
+Counts per category and required op names. Signatures are transcribed from the spec tables
+(see the test above for the exact, machine-checked list); on any doubt the spec wins.
 
 - **math constants (5)**: E, Pi, Tau, Inf, NaN — `() → float value`.
 - **math float arith (19, component-wise on F, NaN-propagating)**: abs, sign, trunc, floor,
   ceil, round, fract, neg, add, sub, mul, div, rem, min, max, clamp, saturate, mix
-  (socket names a/b/c), smoothStep. abs/sign/neg/add/sub/mul/div/rem/min/max/clamp also
+  (socket names a/b/c; `c` has the SAME type as a and b, component-wise, spec L803),
+  smoothStep (**floatN only**, L816). abs/sign/neg/add/sub/mul/div/rem/min/max/clamp also
   have **int overloads**; int div truncates toward zero, div/rem by 0 → 0, wrap on overflow.
 - **math comparison (5)**: eq (bool/int/F incl. matrices, per-component AND → bool),
   lt/le/gt/ge (scalar float AND scalar int overloads only) → bool. NaN ⇒ false.
-- **math special (5)**: isNaN, isInf (float→bool); select (bool condition, T a, T b → T);
+- **math special (5)**: isNaN, isInf (**scalar float**→bool, L923-L952); select (bool condition, T a, T b → T);
   switch (config int[] cases; int selection + T per-case + T default → T);
   random (() → float, **volatile**).
-- **math trig (9)**: rad, deg, sin, cos, tan, asin, acos, atan (F→F component-wise), atan2 (a,b).
-- **math hyperbolic (6)**: sinh, cosh, tanh, asinh, acosh, atanh.
-- **math exp (7)**: pow (a,b), exp, log, log2, log10, sqrt, cbrt.
-- **math vector (8)**: length (V→float), normalize (V→V + bool isValid), dot (V,V→float),
-  cross (float3), rotate2D (float2,float→float2), rotate3D (float3,float4→float3),
-  transform (float3|float4 with float4x4 ONLY, order-agnostic operands — the interpreter
-  does not implement float2x2/float3x3 transform), slerp (V,V,float→V).
+- **math trig (9)**: rad, deg, sin, cos, tan, asin, acos, atan (**N→N** component-wise, no
+  matrices), atan2 (a,b).
+- **math hyperbolic (6)**: sinh, cosh, tanh, asinh, acosh, atanh (N→N).
+- **math exp (7)**: pow (a,b), exp, log, log2, log10, sqrt, cbrt (N→N).
+- **math vector (8)**: length (N→float), normalize (N→N + bool isValid), dot (N,N→float)
+  (N includes scalar `float`), cross (float3), rotate2D (float2,float→float2),
+  rotate3D (float3,float4→float3), transform (exactly three overloads, vector `a` first and
+  matrix `b` second: float2·float2x2, float3·float3x3, float4·float4x4, L1652-L1683),
+  slerp (float2 and float3 only, L1684; float4 quaternions use quatSlerp).
 - **math matrix (6)**: transpose (M→M), determinant (M→float), inverse (M→M + bool isValid),
   matMul (M,M→M), matCompose (float3 translation, float4 rotation, float3 scale → float4x4),
-  matDecompose (float4x4 → translation/rotation/scale + bool isValid).
+  matDecompose (float4x4 → translation/rotation/scale, **no isValid**, L1884).
 - **math quaternion (9)**: quatConjugate, quatMul, quatAngleBetween (→float),
   quatFromAxisAngle (float3,float→float4), quatToAxisAngle (float4→axis float3 + angle float),
   quatFromDirections (float3,float3→float4), quatFromUpForward, quatFromAngles, quatSlerp.
@@ -103,20 +115,24 @@ conformance-tested; on any doubt the interpreter's behavior wins over this doc.
 - **animation (3)**: start (ref animation, float startTime/endTime/speed; in/out/err/done),
   stop (ref animation; in/out/err), stopAt (ref animation, float stopTime; in/out/err/done).
 - **event (5)**: onStart (out; ref event), onTick (out; float timeSinceStart,
-  float timeSinceLastTick, ref event), receive (config int event; out; payload sockets + ref event),
-  send (config int event; in/out; payload input sockets), stopPropagation (in; bool stopImmediate,
+  float timeSinceLastTick, ref event), receive (config int event; out; ref event + the `<custom>` payload sockets),
+  send (config int event; in/out; the `<custom>` payload input sockets), stopPropagation (in; bool stopImmediate,
   ref event; out).
 - **debug (1)**: log (config int severity, string message with `{param}` placeholders → typed
   input sockets; in/out).
-- **extension events (3)**: event/onSelect (KHR_node_selectability; config int nodeIndex,
-  bool stopPropagation; out; ref selectedNode, int controllerIndex, float3 selectionPoint,
-  float3 selectionRayOrigin, ref event, plus legacy int selectedNodeIndex), event/onHoverIn /
+  The `<custom>` payload sockets are NOT in the registry rows (`configSockets: "eventPayload"`):
+  their ids and types come only from the custom event declaration
+  `events[configuration.event].values` (spec L4548-L4635, L5046-L5088). Names such as
+  `expectedDuration` (Khronos test corpus `test/onStart`) or
+  `boolParameter`/`intParameter`/`floatParameter` are ordinary declared values.
+- **extension events (3)** (`extension` set): event/onSelect (KHR_node_selectability; config
+  int nodeIndex; out; ref selectedNode, int controllerIndex, float3 selectionPoint,
+  float3 selectionRayOrigin, ref event; README L89-L98), event/onHoverIn /
   event/onHoverOut (KHR_node_hoverability; config int nodeIndex; out; ref hoveredNode,
   int controllerIndex, ref event).
 
-> `packages/kernel/src/registry.ts` is the implementation of record (138 ops); where this
-> doc and the registry disagree, the registry — transcribed from the conformance-tested
-> interpreter — wins. Interpreter-only dispatch cases exempted from the cross-check:
+> `packages/kernel/src/registry.ts` is the implementation of record (138 ops), pinned to the
+> spec by the test above. Interpreter-only dispatch cases exempted from the cross-check:
 > viewer pointer events (onPointerDown/Up/Move, onHover) and vestigial fixed-size matrix
 > cases (matMul2x2 etc.) unreachable from real graphs.
 

@@ -21,13 +21,34 @@ export type TypeSig =
 
 // Generic placeholders used in overload rows. All generic sockets of one
 // node must resolve to the SAME concrete type (see registry-query.ts).
-export type Generic = "F" | "V" | "M" | "T";
+//
+// The families mirror the SPEC's own placeholders, KHR_interactivity
+// Specification.adoc (KhronosGroup/glTF @895b1e2) L418:
+//   N = `floatN`   = float, float2, float3, float4
+//   M = `floatNxN` = float2x2, float3x3, float4x4
+//   F = "`floatN` or `floatNxN`" (spec writes this as two lines per socket)
+//   T = any value type (math/select, variable/*, pointer/*)
+export type Generic = "F" | "N" | "M" | "T";
 
-export const F_FAMILY: readonly TypeSig[] = [
-  "float", "float2", "float3", "float4", "float2x2", "float3x3", "float4x4"
-];
-export const V_FAMILY: readonly TypeSig[] = ["float2", "float3", "float4"];
+export const N_FAMILY: readonly TypeSig[] = ["float", "float2", "float3", "float4"];
 export const M_FAMILY: readonly TypeSig[] = ["float2x2", "float3x3", "float4x4"];
+export const F_FAMILY: readonly TypeSig[] = [...N_FAMILY, ...M_FAMILY];
+
+// Family of concrete types a generic placeholder may resolve to; null for "T".
+// Shared by every consumer that unifies generic rows (registry-query.ts and
+// the per-language parsers) so the family definitions live in one place.
+export function genericFamily(generic: Generic): readonly TypeSig[] | null {
+  switch (generic) {
+    case "F":
+      return F_FAMILY;
+    case "N":
+      return N_FAMILY;
+    case "M":
+      return M_FAMILY;
+    case "T":
+      return null;
+  }
+}
 
 export interface OpSocket {
   name: string;
@@ -82,7 +103,12 @@ export interface OpSpec {
   schedule?: Record<string, "once" | "perIteration" | "perCheck">;
   purity: Purity;
   stateKind?: StateKind;
-  extension?: string; // KHR_node_selectability / KHR_node_hoverability events
+  // Set on operations that are NOT defined by KHR_interactivity itself but by
+  // another extension that adds them to it (KHR_node_selectability:
+  // event/onSelect; KHR_node_hoverability: event/onHoverIn, event/onHoverOut).
+  // Graph declarations of such ops carry the same `extension` string
+  // (validator GV127); core ops leave this undefined.
+  extension?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -98,27 +124,30 @@ function mathOp(op: string, overloads: OpOverload[], purity: Purity = "pureClose
   return { op, category: "math", overloads, purity };
 }
 
-// Component-wise F-family unary op (abs, floor, sin, ...), optionally also
-// defined over int (per doc: abs/sign/neg add sub mul div rem min max clamp).
-function unaryF(op: string, withInt = false): OpSpec {
-  const overloads: OpOverload[] = [{ inputs: [s("a", "F")], outputs: [s("value", "F")] }];
+// Component-wise unary op over the F family (floatN or floatNxN; abs, floor,
+// ...) or, with generic "N", over floatN ONLY (trig/hyperbolic/exp families:
+// spec L1099-L1448 list `floatN` alone, no matrices). Optionally also defined
+// over int (spec "Integer Arithmetic Operations" L2454: abs/sign/neg add sub
+// mul div rem min max clamp).
+function unaryF(op: string, withInt = false, g: "F" | "N" = "F"): OpSpec {
+  const overloads: OpOverload[] = [{ inputs: [s("a", g)], outputs: [s("value", g)] }];
   if (withInt) {
     overloads.push({ inputs: [s("a", "int")], outputs: [s("value", "int")] });
   }
   return mathOp(op, overloads);
 }
 
-function binaryF(op: string, withInt = false): OpSpec {
-  const overloads: OpOverload[] = [{ inputs: [s("a", "F"), s("b", "F")], outputs: [s("value", "F")] }];
+function binaryF(op: string, withInt = false, g: "F" | "N" = "F"): OpSpec {
+  const overloads: OpOverload[] = [{ inputs: [s("a", g), s("b", g)], outputs: [s("value", g)] }];
   if (withInt) {
     overloads.push({ inputs: [s("a", "int"), s("b", "int")], outputs: [s("value", "int")] });
   }
   return mathOp(op, overloads);
 }
 
-function ternaryF(op: string, withInt = false): OpSpec {
+function ternaryF(op: string, withInt = false, g: "F" | "N" = "F"): OpSpec {
   const overloads: OpOverload[] = [
-    { inputs: [s("a", "F"), s("b", "F"), s("c", "F")], outputs: [s("value", "F")] }
+    { inputs: [s("a", g), s("b", g), s("c", g)], outputs: [s("value", g)] }
   ];
   if (withInt) {
     overloads.push({ inputs: [s("a", "int"), s("b", "int"), s("c", "int")], outputs: [s("value", "int")] });
@@ -210,9 +239,11 @@ const ops: OpSpec[] = [
   binaryF("math/max", true),
   ternaryF("math/clamp", true),
   unaryF("math/saturate"),
-  // mix(a,b:F, c:float [interpolation factor, always scalar]) -> F; socket names a/b/c
-  mathOp("math/mix", [{ inputs: [s("a", "F"), s("b", "F"), s("c", "float")], outputs: [s("value", "F")] }]),
-  ternaryF("math/smoothStep"),
+  // Spec L803-L815: mix's `c` is "floatN c or floatNxN c" -- the SAME type as a
+  // and b (component-wise), NOT a scalar coefficient.
+  ternaryF("math/mix"),
+  // Spec L816-L852: smoothStep is `floatN` only (no matrices).
+  ternaryF("math/smoothStep", false, "N"),
 
   // --- math comparison (5) ---
   // eq: bool/int/F (incl. matrices), per-component AND -> bool. NaN => false.
@@ -227,8 +258,9 @@ const ops: OpSpec[] = [
   scalarCompare("math/ge"),
 
   // --- math special (5) ---
-  mathOp("math/isNaN", [{ inputs: [s("a", "F")], outputs: [s("value", "bool")] }]),
-  mathOp("math/isInf", [{ inputs: [s("a", "F")], outputs: [s("value", "bool")] }]),
+  // Spec L923-L952: both take a scalar `float a` only.
+  mathOp("math/isNaN", [{ inputs: [s("a", "float")], outputs: [s("value", "bool")] }]),
+  mathOp("math/isInf", [{ inputs: [s("a", "float")], outputs: [s("value", "bool")] }]),
   mathOp("math/select", [
     { inputs: [s("condition", "bool"), s("a", "T"), s("b", "T")], outputs: [s("value", "T")] }
   ]),
@@ -243,60 +275,62 @@ const ops: OpSpec[] = [
   },
   mathOp("math/random", [{ inputs: [], outputs: [s("value", "float")] }], "volatile"),
 
-  // --- math trig (9) ---
-  unaryF("math/rad"),
-  unaryF("math/deg"),
-  unaryF("math/sin"),
-  unaryF("math/cos"),
-  unaryF("math/tan"),
-  unaryF("math/asin"),
-  unaryF("math/acos"),
-  unaryF("math/atan"),
-  binaryF("math/atan2"),
+  // --- math trig (9): spec L1091-L1247, `floatN` only (no matrices) ---
+  unaryF("math/rad", false, "N"),
+  unaryF("math/deg", false, "N"),
+  unaryF("math/sin", false, "N"),
+  unaryF("math/cos", false, "N"),
+  unaryF("math/tan", false, "N"),
+  unaryF("math/asin", false, "N"),
+  unaryF("math/acos", false, "N"),
+  unaryF("math/atan", false, "N"),
+  binaryF("math/atan2", false, "N"),
 
-  // --- math hyperbolic (6) ---
-  unaryF("math/sinh"),
-  unaryF("math/cosh"),
-  unaryF("math/tanh"),
-  unaryF("math/asinh"),
-  unaryF("math/acosh"),
-  unaryF("math/atanh"),
+  // --- math hyperbolic (6): spec L1248-L1345, `floatN` only ---
+  unaryF("math/sinh", false, "N"),
+  unaryF("math/cosh", false, "N"),
+  unaryF("math/tanh", false, "N"),
+  unaryF("math/asinh", false, "N"),
+  unaryF("math/acosh", false, "N"),
+  unaryF("math/atanh", false, "N"),
 
-  // --- math exp (7) ---
-  binaryF("math/pow"),
-  unaryF("math/exp"),
-  unaryF("math/log"),
-  unaryF("math/log2"),
-  unaryF("math/log10"),
-  unaryF("math/sqrt"),
-  unaryF("math/cbrt"),
+  // --- math exp (7): spec L1346-L1476, `floatN` only ---
+  binaryF("math/pow", false, "N"),
+  unaryF("math/exp", false, "N"),
+  unaryF("math/log", false, "N"),
+  unaryF("math/log2", false, "N"),
+  unaryF("math/log10", false, "N"),
+  unaryF("math/sqrt", false, "N"),
+  unaryF("math/cbrt", false, "N"),
 
-  // --- math vector (8) ---
-  mathOp("math/length", [{ inputs: [s("a", "V")], outputs: [s("value", "float")] }]),
-  // DISCREPANCY vs doc ("normalize (V->V)"): interpreter also sets an
-  // "isValid" bool output (false for zero-length/non-finite input).
-  mathOp("math/normalize", [{ inputs: [s("a", "V")], outputs: [s("value", "V"), s("isValid", "bool")] }]),
-  mathOp("math/dot", [{ inputs: [s("a", "V"), s("b", "V")], outputs: [s("value", "float")] }]),
+  // --- math vector (8) --- spec L1477-L1748
+  // length/normalize/dot take `floatN` (float, float2, float3, float4; L1485,
+  // L1526, L1552).
+  mathOp("math/length", [{ inputs: [s("a", "N")], outputs: [s("value", "float")] }]),
+  // Spec L1526-L1547: normalize has the `isValid` output.
+  mathOp("math/normalize", [{ inputs: [s("a", "N")], outputs: [s("value", "N"), s("isValid", "bool")] }]),
+  mathOp("math/dot", [{ inputs: [s("a", "N"), s("b", "N")], outputs: [s("value", "float")] }]),
   mathOp("math/cross", [{ inputs: [s("a", "float3"), s("b", "float3")], outputs: [s("value", "float3")] }]),
   mathOp("math/rotate2D", [{ inputs: [s("a", "float2"), s("angle", "float")], outputs: [s("value", "float2")] }]),
   mathOp("math/rotate3D", [{ inputs: [s("a", "float3"), s("rotation", "float4")], outputs: [s("value", "float3")] }]),
-  // DISCREPANCY vs doc ("transform (V by matching M)"): the interpreter's
-  // math/transform only ever treats one operand as a float4x4 (via
-  // array-length dispatch) and the other as float3/float4 — it never pairs
-  // float2 with float2x2 or float3 with float3x3. It's also order-agnostic
-  // (either "a" or "b" may be the matrix), so both orders are registered.
+  // Spec L1652-L1683: exactly three overloads, vector FIRST (`a`), matrix
+  // SECOND (`b`): float2/float2x2, float3/float3x3, float4/float4x4.
   mathOp("math/transform", [
-    { inputs: [s("a", "float4x4"), s("b", "float3")], outputs: [s("value", "float3")] },
-    { inputs: [s("a", "float3"), s("b", "float4x4")], outputs: [s("value", "float3")] },
-    { inputs: [s("a", "float4x4"), s("b", "float4")], outputs: [s("value", "float4")] },
+    { inputs: [s("a", "float2"), s("b", "float2x2")], outputs: [s("value", "float2")] },
+    { inputs: [s("a", "float3"), s("b", "float3x3")], outputs: [s("value", "float3")] },
     { inputs: [s("a", "float4"), s("b", "float4x4")], outputs: [s("value", "float4")] }
   ]),
-  mathOp("math/slerp", [{ inputs: [s("a", "V"), s("b", "V"), s("c", "float")], outputs: [s("value", "V")] }]),
+  // Spec L1684-L1748: vector slerp is defined for float2 and float3 ONLY
+  // (float4 quaternions use math/quatSlerp, L2226).
+  mathOp("math/slerp", [
+    { inputs: [s("a", "float2"), s("b", "float2"), s("c", "float")], outputs: [s("value", "float2")] },
+    { inputs: [s("a", "float3"), s("b", "float3"), s("c", "float")], outputs: [s("value", "float3")] }
+  ]),
 
   // --- math matrix (6) ---
   mathOp("math/transpose", [{ inputs: [s("a", "M")], outputs: [s("value", "M")] }]),
   mathOp("math/determinant", [{ inputs: [s("a", "M")], outputs: [s("value", "float")] }]),
-  // DISCREPANCY vs doc ("inverse (M->M)"): interpreter also sets "isValid".
+  // Spec L1779-L1800: inverse has the `isValid` output.
   mathOp("math/inverse", [{ inputs: [s("a", "M")], outputs: [s("value", "M"), s("isValid", "bool")] }]),
   mathOp("math/matMul", [{ inputs: [s("a", "M"), s("b", "M")], outputs: [s("value", "M")] }]),
   mathOp("math/matCompose", [
@@ -305,11 +339,13 @@ const ops: OpSpec[] = [
       outputs: [s("value", "float4x4")]
     }
   ]),
-  // DISCREPANCY vs doc: interpreter also sets "isValid".
+  // Spec L1880-L1939: exactly three outputs (translation, rotation, scale);
+  // there is NO `isValid` output (a non-decomposable matrix is handled by
+  // steps 4 and 6 of the description, not by a flag).
   mathOp("math/matDecompose", [
     {
       inputs: [s("a", "float4x4")],
-      outputs: [s("translation", "float3"), s("rotation", "float4"), s("scale", "float3"), s("isValid", "bool")]
+      outputs: [s("translation", "float3"), s("rotation", "float4"), s("scale", "float3")]
     }
   ]),
 
@@ -356,8 +392,8 @@ const ops: OpSpec[] = [
   intUnary("math/popcnt"),
 
   // --- math color (2) ---
-  // DISCREPANCY vs doc ("float3<->float3"): interpreter uses individually
-  // named scalar sockets (r/g/b and l/c/h), not float3-typed sockets.
+  // Spec L2977-L3096: individually named scalar sockets (r/g/b and l/c/h),
+  // not float3-typed sockets.
   mathOp("math/rgbToOkLCh", [
     {
       inputs: [s("r", "float"), s("g", "float"), s("b", "float")],
@@ -643,18 +679,18 @@ const ops: OpSpec[] = [
     outputFlows: ["out"],
     purity: "flow"
   },
+  // event/receive and event/send (spec L4548-L4635): the `<custom>` value
+  // sockets -- outputs of receive, inputs of send -- are defined ONLY by the
+  // custom event declaration `events[configuration.event].values` (spec L5046-
+  // L5088; the value socket ids are free-form, `event` is reserved). They are
+  // therefore NOT listed in `overloads` (configSockets: "eventPayload"); only
+  // the fixed `ref event` output of receive is. Convenience names such as
+  // `expectedDuration` (the Khronos test corpus's `test/onStart` event) are
+  // ordinary declared payload sockets, not registry knowledge.
   {
     op: "event/receive",
     category: "event",
-    overloads: [
-      {
-        inputs: [],
-        outputs: [
-          s("boolParameter", "bool"), s("intParameter", "int"), s("floatParameter", "float"),
-          s("expectedDuration", "float"), s("event", "ref")
-        ]
-      }
-    ],
+    overloads: [{ inputs: [], outputs: [s("event", "ref")] }],
     configSockets: "eventPayload",
     config: [{ name: "event", type: "int", required: true }],
     outputFlows: ["out"], // triggered internally by the matching event/send, not graph-wired
@@ -663,15 +699,7 @@ const ops: OpSpec[] = [
   {
     op: "event/send",
     category: "event",
-    overloads: [
-      {
-        inputs: [
-          s("boolParameter", "bool"), s("intParameter", "int"), s("floatParameter", "float"),
-          s("expectedDuration", "float")
-        ],
-        outputs: []
-      }
-    ],
+    overloads: [{ inputs: [], outputs: [] }],
     configSockets: "eventPayload",
     config: [{ name: "event", type: "int", required: true }],
     inputFlows: ["in"],
@@ -709,20 +737,20 @@ const ops: OpSpec[] = [
     overloads: [
       {
         inputs: [],
-        // DISCREPANCY vs doc (which lists selectedNode/controllerIndex/
-        // selectionPoint/selectionRayOrigin/event only): the interpreter
-        // additionally exposes a legacy "selectedNodeIndex" int output
-        // alongside the ref "selectedNode".
+        // KHR_node_selectability README L89-L98: exactly these output value
+        // sockets (the former legacy `selectedNodeIndex` int output is not in
+        // the extension and has been removed).
         outputs: [
-          s("selectedNode", "ref"), s("selectedNodeIndex", "int"), s("controllerIndex", "int"),
+          s("selectedNode", "ref"), s("controllerIndex", "int"),
           s("selectionPoint", "float3"), s("selectionRayOrigin", "float3"), s("event", "ref")
         ]
       }
     ],
-    config: [
-      { name: "nodeIndex", type: "int", required: false, default: -1 },
-      { name: "stopPropagation", type: "bool", required: false, default: false }
-    ],
+    // README L92: the only configuration property is `nodeIndex` (default:
+    // undefined => never activated, represented here as -1). The former
+    // repo-private `stopPropagation` bool is not part of the extension; a
+    // handler that stops bubbling uses an `event/stopPropagation` node.
+    config: [{ name: "nodeIndex", type: "int", required: false, default: -1 }],
     outputFlows: ["out"],
     purity: "flow",
     extension: "KHR_node_selectability"

@@ -1033,22 +1033,18 @@ function validateGraphInto(graph: unknown, c: Collector): void {
             else probe[i.name] = t;
           }
           if (unknown) {
+            // Some input type is not known statically: an output type is known
+            // only when it is concrete and identical in every overload row
+            // that has the same input socket names (e.g. math/transform's
+            // three rows differ in their output type, so it stays unknown).
             const o: SockTypes = {};
             for (const ov of rowFull.outputs) {
-              o[ov.name] = ["F", "V", "M", "T"].includes(ov.type) ? undefined : (ov.type as TypeSig);
+              const sameShape = rows.filter((r) => r.inputs.length === rowFull.inputs.length && r.inputs.every((i) => i.name in given));
+              const types = new Set(sameShape.map((r) => r.outputs.find((x) => x.name === ov.name)?.type));
+              const only = types.size === 1 ? [...types][0] : undefined;
+              o[ov.name] = only === undefined || ["F", "N", "M", "T"].includes(only) ? undefined : (only as TypeSig);
             }
             return { outputs: o };
-          }
-          // Spec: math/mix's `c` is "floatN c or floatNxN c", i.e. the SAME type
-          // as a and b (the registry models it as a scalar float for the IR's
-          // benefit), so validate it as a plain F,F,F -> F overload.
-          if (op === "math/mix") {
-            const t = probe.a;
-            if (!FLOAT_TYPES.has(t) || probe.b !== t || probe.c !== t) {
-              nodeErr("GV165", S_VALUES, `input value socket types (a: ${probe.a}, b: ${probe.b}, c: ${probe.c}) must all be the same float type`);
-              return bad;
-            }
-            return { outputs: { value: t } };
           }
           const resolved = resolveOverload(op, probe);
           if (!resolved || !rowFull.inputs.every((i) => resolved.inputs[i.name] !== undefined)) {

@@ -33,7 +33,7 @@ function baseMName(op: string): string {
 // emitter reads the RESOLVED concrete type of socket "a" (or the first input)
 // off a ResolvedOverload; naming only ever branches on whether that's
 // "int"/"bool" vs anything else, and a row's declared (possibly generic) type
-// for that same socket already carries that distinction (a generic F/V/M/T
+// for that same socket already carries that distinction (a generic F/N/M/T
 // socket is never "int" or "bool"), so the raw declared row type is
 // sufficient here.
 function primaryRowSig(row: { inputs: Array<{ name: string; type: string }> }): string {
@@ -101,6 +101,6 @@ export function socketTypeSig(op: string, overloadIndex: number, socketName: str
   return socket ? (socket.type as TypeSig) : undefined;
 }
 
-export function isGenericSig(t: string | undefined): t is "F" | "V" | "M" | "T" {
-  return t === "F" || t === "V" || t === "M" || t === "T";
+export function isGenericSig(t: string | undefined): t is "F" | "N" | "M" | "T" {
+  return t === "F" || t === "N" || t === "M" || t === "T";
 }

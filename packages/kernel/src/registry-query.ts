@@ -2,7 +2,7 @@
 // families to a single concrete type per node) and simple lookups. No data
 // lives here — see registry.ts.
 
-import { F_FAMILY, M_FAMILY, OP_REGISTRY, V_FAMILY, type Generic, type OpCategory, type OpSpec, type TypeSig } from "./registry.js";
+import { OP_REGISTRY, genericFamily, type Generic, type OpCategory, type OpSpec, type TypeSig } from "./registry.js";
 
 export type ResolvedOverload = {
   op: string;
@@ -26,22 +26,7 @@ export function opsByCategory(category: OpCategory): OpSpec[] {
 }
 
 function isGeneric(type: TypeSig | Generic): type is Generic {
-  return type === "F" || type === "V" || type === "M" || type === "T";
-}
-
-// Returns the family of concrete types a generic placeholder may resolve to,
-// or null for "T" (any value type, incl. ref/custom).
-function familyOf(generic: Generic): readonly TypeSig[] | null {
-  switch (generic) {
-    case "F":
-      return F_FAMILY;
-    case "V":
-      return V_FAMILY;
-    case "M":
-      return M_FAMILY;
-    case "T":
-      return null;
-  }
+  return type === "F" || type === "N" || type === "M" || type === "T";
 }
 
 // Resolves an op's overload against a set of concrete socket types. All
@@ -68,7 +53,7 @@ export function resolveOverload(op: string, inputTypes: Record<string, TypeSig>)
         continue;
       }
       if (isGeneric(input.type)) {
-        const family = familyOf(input.type);
+        const family = genericFamily(input.type);
         if (family && !family.includes(provided)) {
           continue rows;
         }

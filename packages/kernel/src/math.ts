@@ -18,29 +18,62 @@ export function quatMul(a: number[], b: number[]): number[] {
   ];
 }
 
-// Spherical interpolation of arbitrary vectors: slerp the normalized
-// directions, linearly interpolate the magnitudes.
+// math/slerp for float2 and float3 only (spec L1684-L1748).
 export function vectorSlerp(a: number[], b: number[], t: number): number[] {
+  const EPS = 1e-6; // implementation-defined "close to" threshold
   const la = Math.hypot(...a);
   const lb = Math.hypot(...b);
-  if (!la || !lb) {
-    return a.map((item, index) => item + ((b[index] ?? 0) - item) * t);
+  const lerp = (): number[] => a.map((item, index) => (1 - t) * item + t * (b[index] ?? 0));
+  // Step 2 (spec L1696, L1727): zero-length fallback to plain lerp.
+  if (la < EPS || lb < EPS) {
+    return lerp();
   }
   const na = a.map((item) => item / la);
   const nb = b.map((item) => item / lb);
-  const mag = la + (lb - la) * t;
-  let d = na.reduce((sum, item, index) => sum + item * nb[index], 0);
-  d = Math.min(1, Math.max(-1, d));
-  if (d > 1 - 1e-6) {
-    const lerped = na.map((item, index) => item + (nb[index] - item) * t);
-    const len = Math.hypot(...lerped) || 1;
-    return lerped.map((item) => (item / len) * mag);
+  const L = (1 - t) * la + t * lb;
+  if (a.length === 2) {
+    // float2 algorithm (spec L1688-L1717): signed angle, 2D rotation of a-hat.
+    let theta = Math.acos(na[0] * nb[0] + na[1] * nb[1]);
+    if (na[0] * nb[1] - na[1] * nb[0] < 0) {
+      theta = -theta;
+    }
+    const c = Math.cos(t * theta);
+    const s = Math.sin(t * theta);
+    return [(na[0] * c - na[1] * s) * L, (na[0] * s + na[1] * c) * L];
   }
-  const omega = Math.acos(d);
-  const sinOmega = Math.sin(omega);
-  const ka = Math.sin(omega * (1 - t)) / sinOmega;
-  const kb = Math.sin(omega * t) / sinOmega;
-  return na.map((item, index) => (item * ka + nb[index] * kb) * mag);
+  // float3 algorithm (spec L1719-L1748).
+  const d = na[0] * nb[0] + na[1] * nb[1] + na[2] * nb[2];
+  if (d > 1 - EPS) {
+    return lerp(); // step 5
+  }
+  let r: number[];
+  if (d < -1 + EPS) {
+    // step 6: any unit vector perpendicular to a-hat (cross with the least-aligned axis).
+    const ax = Math.abs(na[0]);
+    const ay = Math.abs(na[1]);
+    const az = Math.abs(na[2]);
+    const axis = ax <= ay && ax <= az ? [1, 0, 0] : ay <= az ? [0, 1, 0] : [0, 0, 1];
+    r = [
+      na[1] * axis[2] - na[2] * axis[1],
+      na[2] * axis[0] - na[0] * axis[2],
+      na[0] * axis[1] - na[1] * axis[0]
+    ];
+  } else {
+    r = [
+      na[1] * nb[2] - na[2] * nb[1],
+      na[2] * nb[0] - na[0] * nb[2],
+      na[0] * nb[1] - na[1] * nb[0]
+    ];
+  }
+  const rl = Math.hypot(...r);
+  r = r.map((item) => item / rl);
+  // steps 8-10: rotate a-hat about r by c*acos(d) (Rodrigues == unit quaternion rotation), scale by L.
+  const angle = t * Math.acos(Math.max(-1, Math.min(1, d)));
+  const cs = Math.cos(angle);
+  const sn = Math.sin(angle);
+  const rxa = [r[1] * na[2] - r[2] * na[1], r[2] * na[0] - r[0] * na[2], r[0] * na[1] - r[1] * na[0]];
+  const rda = r[0] * na[0] + r[1] * na[1] + r[2] * na[2];
+  return na.map((item, i) => (item * cs + rxa[i] * sn + r[i] * rda * (1 - cs)) * L);
 }
 
 export function quatSlerp(a: number[], b: number[], t: number): number[] {
@@ -282,7 +315,7 @@ export function mat4Compose(translation: number[], rotation: number[], scale: nu
   ];
 }
 
-export function mat4Decompose(mat: number[]): { translation: number[]; rotation: number[]; scale: number[]; isValid: boolean } {
+export function mat4Decompose(mat: number[]): { translation: number[]; rotation: number[]; scale: number[] } {
   // Per spec: the bottom row is ignored, translation is always emitted, and
   // degenerate scales (NaN/infinite/zero column lengths) are emitted as-is
   // with an identity rotation.
@@ -291,7 +324,7 @@ export function mat4Decompose(mat: number[]): { translation: number[]; rotation:
   const sy = Math.hypot(mat[4], mat[5], mat[6]);
   const sz = Math.hypot(mat[8], mat[9], mat[10]);
   if (!Number.isFinite(sx) || !Number.isFinite(sy) || !Number.isFinite(sz) || sx === 0 || sy === 0 || sz === 0) {
-    return { translation: translationOut, rotation: [0, 0, 0, 1], scale: [sx, sy, sz], isValid: false };
+    return { translation: translationOut, rotation: [0, 0, 0, 1], scale: [sx, sy, sz] };
   }
   let b00 = mat[0] / sx;
   let b10 = mat[1] / sx;
@@ -326,20 +359,25 @@ export function mat4Decompose(mat: number[]): { translation: number[]; rotation:
     const s = Math.sqrt(1 + b22 - b00 - b11) * 2;
     rotation = [(b02 + b20) / s, (b12 + b21) / s, 0.25 * s, (b10 - b01) / s];
   }
-  return { translation, rotation: quatNormalize(rotation), scale, isValid: true };
+  return { translation, rotation: quatNormalize(rotation), scale };
 }
 
-export function transformVec3(mat: number[], vec: number[]): number[] {
-  const x = vec[0];
-  const y = vec[1];
-  const z = vec[2];
-  const w = vec.length > 3 ? vec[3] : 1;
-  return [
-    mat[0] * x + mat[4] * y + mat[8] * z + mat[12] * w,
-    mat[1] * x + mat[5] * y + mat[9] * z + mat[13] * w,
-    mat[2] * x + mat[6] * y + mat[10] * z + mat[14] * w,
-    mat[3] * x + mat[7] * y + mat[11] * z + mat[15] * w
-  ];
+// math/transform (KHR_interactivity spec L1652-L1683): vector `a` times
+// column-major square matrix `b` of the matching dimension -- float2 by
+// float2x2, float3 by float3x3, float4 by float4x4 (matrix length 4/9/16
+// selects the overload). There is no implicit homogeneous w: a float3 is NOT
+// transformed by a float4x4.
+export function transformVec(vec: number[], mat: number[]): number[] {
+  const n = vec.length;
+  const out: number[] = [];
+  for (let row = 0; row < n; row += 1) {
+    let sum = 0;
+    for (let col = 0; col < n; col += 1) {
+      sum += mat[col * n + row] * vec[col];
+    }
+    out.push(sum);
+  }
+  return out;
 }
 
 export function quatFromAxisAngle(axis: number[], angle: number): number[] {
