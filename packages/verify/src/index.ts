@@ -157,8 +157,10 @@ function literalTypeFamily(signature: string): string {
 // So an explicit default-valued literal on one side and an omitted socket
 // on the other are execution-equivalent, even though one graph's node has
 // the value key and the other's doesn't. This is most visible on
-// event/send's optional payload parameters (boolParameter/intParameter/...)
-// which @gltfi/ir/export.ts always materializes explicitly.
+// event/send's payload sockets: only values the event DECLARES exist as
+// sockets (spec L5046; undeclared standard slots are elided by
+// @gltfi/ir/export.ts), but a declared one the source left unwired is
+// materialized explicitly as its filler constant.
 const IDENTITY_2X2 = [1, 0, 0, 1];
 const IDENTITY_3X3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 const IDENTITY_4X4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];

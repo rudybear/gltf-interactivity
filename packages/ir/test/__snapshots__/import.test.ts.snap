@@ -93,7 +93,7 @@ handlers (5):
       }
     }
   }
-  [1] receive(boolParameter:bool, intParameter:int, floatParameter:float, expectedDuration:float, event:ref) event=_eventWithParametersd3cacc96_a187_4d39_8e70_60056ba442f8 {
+  [1] receive(boolParameter:bool, intParameter:int, floatParameter:float, event:ref) event=_eventWithParametersd3cacc96_a187_4d39_8e70_60056ba442f8 {
     setPointer "/nodes/[nodeIndex]/translation"(int [5]) = float3 [0,0,0.8] {
       out {
         setPointer "/nodes/[nodeIndex]/translation"(int [6]) = float3 [0,0,0] {
@@ -105,7 +105,7 @@ handlers (5):
       }
     }
   }
-  [2] receive(boolParameter:bool, intParameter:int, floatParameter:float, expectedDuration:float, event:ref) event=_eventWithParametersd3cacc96_a187_4d39_8e70_60056ba442f8 {
+  [2] receive(boolParameter:bool, intParameter:int, floatParameter:float, event:ref) event=_eventWithParametersd3cacc96_a187_4d39_8e70_60056ba442f8 {
     setPointer "/nodes/[nodeIndex]/translation"(int [11]) = float3 [0,0,0.8] {
       out {
         setPointer "/nodes/[nodeIndex]/translation"(int [12]) = float3 [0,0,0] {

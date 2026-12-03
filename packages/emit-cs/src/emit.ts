@@ -1432,7 +1432,6 @@ class Emitter {
     // directly, exactly like `receive`'s `payload.<Field>` above.
     if (ctx.kind === "onSelect") {
       if (name === "selectedNode") return "selectParams.SelectedNode";
-      if (name === "selectedNodeIndex") return "selectParams.SelectedNodeIndex";
       if (name === "controllerIndex") return "selectParams.ControllerIndex";
       if (name === "selectionPoint") return "selectParams.SelectionPoint";
       if (name === "selectionRayOrigin") return "selectParams.SelectionRayOrigin";

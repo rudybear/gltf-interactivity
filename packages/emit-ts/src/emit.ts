@@ -719,7 +719,7 @@ class Emitter {
         this.resetBodyCounters();
         this.push(`rt.onSelect(${nodeIndex}, ${stopPropagation ? "true" : "false"}, (params) => {`);
         this.indent += 1;
-        this.push("const { selectedNode, selectedNodeIndex, controllerIndex, selectionPoint, selectionRayOrigin } = params;");
+        this.push("const { selectedNode, controllerIndex, selectionPoint, selectionRayOrigin } = params;");
         this.emitEventOutWrites();
         this.emitStmt(handler.body);
         this.indent -= 1;
@@ -1461,7 +1461,6 @@ class Emitter {
     // other handler kind's params, one identifier per named socket.
     if (ctx.kind === "onSelect") {
       if (name === "selectedNode") return "selectedNode";
-      if (name === "selectedNodeIndex") return "selectedNodeIndex";
       if (name === "controllerIndex") return "controllerIndex";
       if (name === "selectionPoint") return "selectionPoint";
       if (name === "selectionRayOrigin") return "selectionRayOrigin";

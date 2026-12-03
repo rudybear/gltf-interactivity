@@ -29,7 +29,7 @@
 //     least one real corpus asset (math/mix) relies on that by feeding a
 //     same-valued vector broadcast in place of a true scalar.
 import { getOpSpec, resolveOverload } from "@gltfi/kernel";
-import { typeSigToIRType, type Cont, type Diagnostic, type IRExpr, type IRModule, type IRStmt, type IRType, type TempId } from "./model.js";
+import { typeSigToIRType, undeclaredPayloadArgs, type Cont, type Diagnostic, type IRExpr, type IRModule, type IRStmt, type IRType, type TempId } from "./model.js";
 
 const FLOAT_FAMILY = new Set<IRType>(["float", "float2", "float3", "float4", "float2x2", "float3x3", "float4x4"]);
 
@@ -143,6 +143,13 @@ class Checker {
       case "emitEvent":
         if (stmt.eventId < 0 || stmt.eventId >= this.module.events.length) {
           this.error("GIC031", `emitEvent references out-of-range eventId ${stmt.eventId}`, this.ownerNodeIndex(ctx));
+        }
+        for (const bad of undeclaredPayloadArgs(this.module.events[stmt.eventId], stmt.args)) {
+          this.error(
+            "GIC032",
+            `event ${this.module.events[stmt.eventId]?.name ?? stmt.eventId} does not declare payload value ${bad.name} (spec L5046: event value sockets come from the event declaration)`,
+            this.ownerNodeIndex(ctx)
+          );
         }
         for (const a of stmt.args) {
           this.walkExpr(a, scope, ctx);

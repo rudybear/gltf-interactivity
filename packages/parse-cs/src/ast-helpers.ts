@@ -260,7 +260,7 @@ export function literalShape(node: CsNode): number | "bool" | undefined {
 // helper's doc comment for why this is intentionally count-only, and why
 // combining it across multiple args still resolves math/transform's rows
 // even though no single arg does).
-export function literalShapeCompatible(node: CsNode, sigType: TypeSig | "F" | "V" | "M" | "T" | undefined): boolean {
+export function literalShapeCompatible(node: CsNode, sigType: TypeSig | "F" | "N" | "M" | "T" | undefined): boolean {
   if (!sigType || isGenericSig(sigType)) {
     return true;
   }

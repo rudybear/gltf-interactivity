@@ -59,6 +59,8 @@ import {
   defaultValue,
   getOpSpec,
   isGenericSig,
+  genericFamily,
+  describeNoOverload,
   lookupMFunctions,
   resolveOverload,
   type FnCandidate,
@@ -68,6 +70,7 @@ import {
 } from "@gltfi/kernel";
 import {
   eventExtraValues,
+  receiveHandlerParams,
   formatPointerTemplate,
   parsePointerTemplate,
   pointerTemplateParams,
@@ -169,16 +172,13 @@ export function closeParser(): void {
 // Small free-function helpers.
 // ---------------------------------------------------------------------------
 
-const F_FAMILY: readonly IRType[] = ["float", "float2", "float3", "float4", "float2x2", "float3x3", "float4x4"];
-const V_FAMILY: readonly IRType[] = ["float2", "float3", "float4"];
-const M_FAMILY: readonly IRType[] = ["float2x2", "float3x3", "float4x4"];
 
-function familyOf(generic: "F" | "V" | "M" | "T"): readonly IRType[] | null {
-  if (generic === "F") return F_FAMILY;
-  if (generic === "V") return V_FAMILY;
-  if (generic === "M") return M_FAMILY;
-  return null;
+// Generic families come from the kernel (genericFamily): F = float..float4x4,
+// N = floatN = float..float4 (spec L418), M = matrices, T = no family.
+function familyOf(generic: "F" | "N" | "M" | "T"): readonly IRType[] | null {
+  return genericFamily(generic) as readonly IRType[] | null;
 }
+const F_FAMILY: readonly IRType[] = genericFamily("F") as readonly IRType[];
 
 // See parse-lua's own `lengthToType` doc comment (identical rationale).
 function lengthToType(len: number, family: readonly IRType[]): IRType | undefined {
@@ -234,7 +234,6 @@ const HANDLER_PARAMS: Record<HandlerKind, IRHandlerParam[]> = {
   // note), but that's a runtime concern, not a parse one.
   onSelect: [
     { name: "selectedNode", type: "ref" },
-    { name: "selectedNodeIndex", type: "int" },
     { name: "controllerIndex", type: "int" },
     { name: "selectionPoint", type: "float3" },
     { name: "selectionRayOrigin", type: "float3" },
@@ -262,9 +261,15 @@ const PAYLOAD_FIELDS = ["boolParameter", "intParameter", "floatParameter", "expe
 // "event" (never bound as a bare identifier — emit-py routes it through
 // paramAccess("event") as a string-literal arg to rt.stop_propagation,
 // which this parser's rt.stop_propagation handling discards positionally).
+// KHR_node_selectability README L89-L98: onSelect outputs are selectedNode,
+// controllerIndex, selectionPoint, selectionRayOrigin, event only - there is
+// no selectedNodeIndex output (removed; use selectedNode as a {name} pointer
+// template parameter).
+const SELECTED_NODE_INDEX_ERROR =
+  "event/onSelect has no `selectedNodeIndex` output (KHR_node_selectability README L89-L98); use `selectedNode` (ref) with a {name} reference template parameter in the pointer path";
+
 const ONSELECT_LOCAL_PARAMS: Record<string, { camel: string; type: IRType }> = {
   selected_node: { camel: "selectedNode", type: "ref" },
-  selected_node_index: { camel: "selectedNodeIndex", type: "int" },
   controller_index: { camel: "controllerIndex", type: "int" },
   selection_point: { camel: "selectionPoint", type: "float3" },
   selection_ray_origin: { camel: "selectionRayOrigin", type: "float3" }
@@ -444,7 +449,7 @@ class ModuleParser {
       // sockets (payload slots 4+) as params.
       const params =
         desc.kind === "receive" && desc.eventRef !== undefined
-          ? [...HANDLER_PARAMS.receive, ...eventExtraValues(this.events[desc.eventRef]).map((v) => ({ name: v.name, type: v.type }))]
+          ? receiveHandlerParams(this.events[desc.eventRef])
           : HANDLER_PARAMS[desc.kind];
       const body = this.lowerBlock(desc.bodyStmts, { kind: "handler", handlerKind: desc.kind, eventRef: desc.eventRef });
       this.handlers.push({ kind: desc.kind, eventRef: desc.eventRef, config: desc.config, params, body });
@@ -858,7 +863,7 @@ class ModuleParser {
       if (!(isType(args[2], "Name") && args[2].id === defName)) {
         fail("GP103", next, "rt.on_select's third argument must reference the immediately preceding `def`");
       }
-      return { kind: "onSelect", config: { nodeIndex: Math.trunc(nodeIndex), stopPropagation } };
+      return { kind: "onSelect", config: stopPropagation ? { nodeIndex: Math.trunc(nodeIndex), stopPropagation: true } : { nodeIndex: Math.trunc(nodeIndex) } };
     }
     const onHoverIn = asAttrCall(call, "rt", "on_hover_in");
     const onHoverOut = asAttrCall(call, "rt", "on_hover_out");
@@ -2121,6 +2126,9 @@ class ModuleParser {
       if (ctx.kind === "handler" && ctx.handlerKind === "onTick" && (text === "time_since_start" || text === "time_since_last_tick")) {
         return { k: "param", name: text === "time_since_start" ? "timeSinceStart" : "timeSinceLastTick", type: "float" };
       }
+      if (ctx.kind === "handler" && ctx.handlerKind === "onSelect" && text === "selected_node_index") {
+        fail("GP140", expr, SELECTED_NODE_INDEX_ERROR);
+      }
       if (ctx.kind === "handler" && ctx.handlerKind === "onSelect" && text in ONSELECT_LOCAL_PARAMS) {
         const p = ONSELECT_LOCAL_PARAMS[text];
         return { k: "param", name: p.camel, type: p.type };
@@ -2286,7 +2294,7 @@ class ModuleParser {
         argExprs[idx] = e;
         pinned = pinned ?? this.typeOfExpr(e);
       });
-      if (!pinned && expected && (!family || family.includes(expected))) {
+      if (!pinned && expected && row.outputs.some((o) => isGenericSig(o.type)) && (!family || family.includes(expected))) {
         pinned = expected;
       }
       if (!pinned) {
@@ -2311,13 +2319,26 @@ class ModuleParser {
       argExprs[idx] = this.lowerExpr(argNodes[idx], socketType, ctx);
     });
 
+    // No spec-defined overload for these argument types (e.g. m.sqrt(float2x2),
+    // spec L418 floatN-only; m.transform(matrix, vector), spec L1652-L1683 is
+    // vector-first; m.mix(vec, vec, scalar), spec L803; m.length(matrix)):
+    // clear compile error via kernel describeNoOverload, no per-element lowering.
+    // Actual (post-lowering) argument types: a float-family/matrix argument
+    // keeps its own type so a mismatch against the row (e.g. a matrix passed
+    // to an floatN-only op, a vector-first transform given matrix-first, a
+    // same-typed mix coefficient given a scalar) is detected instead of being
+    // papered over by the pinned/row type.
+    const actualTypes: string[] = row.inputs.map((s, idx) => {
+      const t = this.typeOfExpr(argExprs[idx]);
+      return t === "float" || t === "float2" || t === "float3" || t === "float4" || t === "float2x2" || t === "float3x3" || t === "float4x4" ? t : String(isGenericSig(s.type) ? pinned : s.type);
+    });
     const inputTypesByName: Record<string, TypeSig> = {};
     row.inputs.forEach((s, idx) => {
-      inputTypesByName[s.name] = (isGenericSig(s.type) ? pinned : s.type) as TypeSig;
+      inputTypesByName[s.name] = actualTypes[idx] as TypeSig;
     });
     const overload = resolveOverload(op, inputTypesByName);
     if (!overload) {
-      fail("GP143", call, `could not resolve overload for op "${op}" with inputs ${JSON.stringify(inputTypesByName)}`);
+      fail("GP143", call, describeNoOverload(op, actualTypes));
     }
     const resultSocket = socket && socket !== "value" ? socket : undefined;
     if (resultSocket !== undefined && !(resultSocket in overload.outputs)) {
@@ -2331,7 +2352,7 @@ class ModuleParser {
   // (port of that file's bug #18 fix, task #21): an all-literal call like
   // `m.transform([1,2,3,4],[...16 elems])` has no non-literal arg for the
   // loop above to probe, so it used to fall straight through to
-  // candidates[0], mistyping both literals as (float4x4,float3) regardless
+  // candidates[0], mistyping both literals as the first (then four-row) transform candidate regardless
   // of their actual lengths.
   private disambiguateOverload(candidates: FnCandidate[], spec: OpSpec, argNodes: PyNode[], expected: IRType | undefined, ctx: Ctx): number {
     for (let idx = 0; idx < argNodes.length; idx += 1) {

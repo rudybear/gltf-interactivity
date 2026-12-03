@@ -25,16 +25,28 @@ const SELECT_VIA_PARAMS = engine(`rt.onSelect(0, false, (params) => {
 
 describe("handler params object (#6)", () => {
   it("params.<field> lowers identically to the destructured forms", () => {
-    const viaObj = parseModule(engine(`rt.onSelect(0, false, (params) => { rt.ptrSet("/nodes/[n]/scale", { n: params.selectedNodeIndex }, "float3", params.selectionPoint); });`));
-    const viaParamDestructure = parseModule(engine(`rt.onSelect(0, false, ({ selectedNodeIndex, selectionPoint }) => { rt.ptrSet("/nodes/[n]/scale", { n: selectedNodeIndex }, "float3", selectionPoint); });`));
+    const viaObj = parseModule(engine(`rt.onSelect(0, false, (params) => { rt.ptrSet("/nodes/{n}/scale", { n: params.selectedNode }, "float3", params.selectionPoint); });`));
+    const viaParamDestructure = parseModule(engine(`rt.onSelect(0, false, ({ selectedNode, selectionPoint }) => { rt.ptrSet("/nodes/{n}/scale", { n: selectedNode }, "float3", selectionPoint); });`));
     const viaBodyDestructure = parseModule(
-      engine(`rt.onSelect(0, false, (params) => { const { selectedNodeIndex, selectionPoint } = params; rt.ptrSet("/nodes/[n]/scale", { n: selectedNodeIndex }, "float3", selectionPoint); });`)
+      engine(`rt.onSelect(0, false, (params) => { const { selectedNode, selectionPoint } = params; rt.ptrSet("/nodes/{n}/scale", { n: selectedNode }, "float3", selectionPoint); });`)
     );
     for (const r of [viaObj, viaParamDestructure, viaBodyDestructure]) {
       expect(r.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
     }
     expect(viaObj.module.handlers).toEqual(viaParamDestructure.module.handlers);
     expect(viaObj.module.handlers).toEqual(viaBodyDestructure.module.handlers);
+  });
+
+  it("params.selectedNodeIndex is a clear error (no such output, README L89-L98)", () => {
+    for (const body of [
+      `rt.onSelect(0, false, (params) => { rt.ptrSet("/nodes/[n]/scale", { n: params.selectedNodeIndex }, "float3", params.selectionPoint); });`,
+      `rt.onSelect(0, false, ({ selectedNodeIndex, selectionPoint }) => { rt.ptrSet("/nodes/[n]/scale", { n: selectedNodeIndex }, "float3", selectionPoint); });`
+    ]) {
+      const errs = errors(engine(body));
+      expect(errs.length).toBeGreaterThan(0);
+      expect(errs[0].message).toContain("event/onSelect has no `selectedNodeIndex` output");
+      expect(errs[0].message).toContain("use `selectedNode` (ref)");
+    }
   });
 
   it("hover handlers accept params.hoveredNode / params.controllerIndex", () => {

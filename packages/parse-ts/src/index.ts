@@ -35,6 +35,8 @@ import {
   defaultValue,
   getOpSpec,
   isGenericSig,
+  genericFamily,
+  describeNoOverload,
   lookupMFunctions,
   resolveOverload,
   type FnCandidate,
@@ -43,6 +45,7 @@ import {
 } from "@gltfi/kernel";
 import {
   eventExtraValues,
+  receiveHandlerParams,
   formatPointerTemplate,
   parsePointerTemplate,
   pointerTemplateParams,
@@ -138,6 +141,13 @@ export function parseModule(code: string): ParseResult {
     const pos = start !== undefined ? sf.getLineAndColumnAtPos(start) : undefined;
     const length = d.getLength();
     const span = start !== undefined && length !== undefined ? { start, end: start + length } : undefined;
+    // The ambient runtime-lib typings have no onSelect `selectedNodeIndex`
+    // (KHR_node_selectability README L89-L98), so the type checker reports
+    // it first; give the targeted explanation instead of the generic one.
+    if (/Property 'selectedNodeIndex' does not exist/.test(text)) {
+      diagnostics.push({ severity: "error", code: "GI140", message: SELECTED_NODE_INDEX_MSG, line: pos?.line, column: pos?.column, span });
+      continue;
+    }
     diagnostics.push({
       severity: "error",
       code: "GI001",
@@ -286,15 +296,10 @@ function blockStmts(node: Node | undefined): Statement[] {
   return [node as Statement];
 }
 
-const F_FAMILY: readonly IRType[] = ["float", "float2", "float3", "float4", "float2x2", "float3x3", "float4x4"];
-const V_FAMILY: readonly IRType[] = ["float2", "float3", "float4"];
-const M_FAMILY: readonly IRType[] = ["float2x2", "float3x3", "float4x4"];
-
-function familyOf(generic: "F" | "V" | "M" | "T"): readonly IRType[] | null {
-  if (generic === "F") return F_FAMILY;
-  if (generic === "V") return V_FAMILY;
-  if (generic === "M") return M_FAMILY;
-  return null;
+// Generic families come from the kernel (genericFamily): F = float..float4x4,
+// N = floatN = float..float4 (spec L418), M = matrices, T = no family.
+function familyOf(generic: "F" | "N" | "M" | "T"): readonly IRType[] | null {
+  return genericFamily(generic) as readonly IRType[] | null;
 }
 
 // Length -> concrete type within a family, preferring the vector reading
@@ -329,16 +334,17 @@ const HANDLER_PARAMS: Record<HandlerKind, IRHandlerParam[]> = {
     { name: "timeSinceLastTick", type: "float" },
     { name: "event", type: "ref" }
   ],
+  // Spec L4597-L4635, L5046: the standard payload names are NOT receive
+  // outputs; the real param list is the event declaration's values (added per
+  // event at handler construction) plus `event`.
   receive: [
-    { name: "boolParameter", type: "bool" },
-    { name: "intParameter", type: "int" },
-    { name: "floatParameter", type: "float" },
-    { name: "expectedDuration", type: "float" },
     { name: "event", type: "ref" }
   ],
   onSelect: [
+    // KHR_node_selectability README L89-L98: selectedNode (ref),
+    // controllerIndex, selectionPoint, selectionRayOrigin, event. There is no
+    // `selectedNodeIndex` output.
     { name: "selectedNode", type: "ref" },
-    { name: "selectedNodeIndex", type: "int" },
     { name: "controllerIndex", type: "int" },
     { name: "selectionPoint", type: "float3" },
     { name: "selectionRayOrigin", type: "float3" },
@@ -368,11 +374,12 @@ const PAYLOAD_FIELDS = ["boolParameter", "intParameter", "floatParameter", "expe
 // this parser's rt.stopPropagation handling discards positionally).
 const ONSELECT_LOCAL_PARAMS: Record<string, IRType> = {
   selectedNode: "ref",
-  selectedNodeIndex: "int",
   controllerIndex: "int",
   selectionPoint: "float3",
   selectionRayOrigin: "float3"
 };
+const SELECTED_NODE_INDEX_MSG =
+  "event/onSelect has no `selectedNodeIndex` output (KHR_node_selectability README L89-L98); use `selectedNode` (ref) with a {name} reference template parameter in the pointer path";
 const HOVER_LOCAL_PARAMS: Record<string, IRType> = {
   hoveredNode: "ref",
   controllerIndex: "int"
@@ -496,7 +503,10 @@ class ModuleParser {
         }
         handlerDescs.push({
           kind: "onSelect",
-          config: { nodeIndex: Math.trunc(nodeIndex), stopPropagation },
+          // `rt.onSelect(n, true, fn)` is source sugar: export lowers it to a
+          // leading event/stopPropagation node (spec L4504-L4547); `false` is
+          // the absent flag (graphs never carry it).
+          config: stopPropagation ? { nodeIndex: Math.trunc(nodeIndex), stopPropagation } : { nodeIndex: Math.trunc(nodeIndex) },
           bodyStmts: this.stripParamsDestructure(this.arrowBody(args[2], true))
         });
       } else if (onHoverIn || onHoverOut) {
@@ -534,7 +544,7 @@ class ModuleParser {
       // sockets (payload slots 4+) as params.
       const params =
         desc.kind === "receive" && desc.eventRef !== undefined
-          ? [...HANDLER_PARAMS.receive, ...eventExtraValues(this.events[desc.eventRef]).map((v) => ({ name: v.name, type: v.type }))]
+          ? receiveHandlerParams(this.events[desc.eventRef])
           : HANDLER_PARAMS[desc.kind];
       const body = this.lowerBlock(desc.bodyStmts, { kind: "handler", handlerKind: desc.kind, eventRef: desc.eventRef });
       this.handlers.push({ kind: desc.kind, eventRef: desc.eventRef, config: desc.config, params, body });
@@ -2019,7 +2029,7 @@ class ModuleParser {
     }
     if (Node.isArrayLiteralExpression(expr)) {
       const nums = expr.getElements().map((e) => readNumber(e) ?? fail("GI140", e, "array literal element must be a numeric literal"));
-      const type = expected ?? lengthToType(nums.length, F_FAMILY) ?? fail("GI140", expr, `cannot infer type for a ${nums.length}-element array literal`);
+      const type = expected ?? lengthToType(nums.length, familyOf("F")!) ?? fail("GI140", expr, `cannot infer type for a ${nums.length}-element array literal`);
       return { k: "const", type, data: nums };
     }
 
@@ -2137,6 +2147,9 @@ class ModuleParser {
       if (ctx.kind === "handler" && ctx.handlerKind === "onTick" && (text === "timeSinceStart" || text === "timeSinceLastTick")) {
         return { k: "param", name: text, type: "float" };
       }
+      if (ctx.kind === "handler" && ctx.handlerKind === "onSelect" && text === "selectedNodeIndex") {
+        fail("GI140", expr, SELECTED_NODE_INDEX_MSG);
+      }
       if (ctx.kind === "handler" && ctx.handlerKind === "onSelect" && text in ONSELECT_LOCAL_PARAMS) {
         return { k: "param", name: text, type: ONSELECT_LOCAL_PARAMS[text] };
       }
@@ -2230,6 +2243,9 @@ class ModuleParser {
 
   private lowerParamsFieldAccess(expr: import("ts-morph").PropertyAccessExpression, ctx: Ctx): IRExpr {
     const field = expr.getName();
+    if (field === "selectedNodeIndex" && ctx.kind === "handler" && ctx.handlerKind === "onSelect") {
+      fail("GI140", expr, SELECTED_NODE_INDEX_MSG);
+    }
     const table = ctx.kind === "handler" && ctx.handlerKind === "onSelect" ? ONSELECT_LOCAL_PARAMS : ctx.kind === "handler" && (ctx.handlerKind === "onHoverIn" || ctx.handlerKind === "onHoverOut") ? HOVER_LOCAL_PARAMS : undefined;
     if (!table || !(field in table)) {
       fail("GI140", expr, `unknown handler param "${field}" (available: ${table ? Object.keys(table).join(", ") : "none"})`);
@@ -2498,7 +2514,11 @@ class ModuleParser {
         argExprs[idx] = e;
         pinned = pinned ?? this.typeOfExpr(e);
       });
-      if (!pinned && expected && (!family || family.includes(expected))) {
+      // The expected (result) type pins the generic only when the row's
+      // output socket is itself generic: m.length/m.dot return a scalar float
+      // while their generic inputs are vectors (float is in the N family).
+      const outputIsGeneric = row.outputs.some((o) => isGenericSig(o.type));
+      if (!pinned && expected && outputIsGeneric && (!family || family.includes(expected))) {
         pinned = expected;
       }
       if (!pinned) {
@@ -2523,13 +2543,41 @@ class ModuleParser {
       argExprs[idx] = this.lowerExpr(argNodes[idx], socketType, ctx);
     });
 
+    // The chosen row/pinned type must agree with every NON-literal argument's
+    // own (bottom-up) type; a literal adapts to its socket. Otherwise the
+    // source asked for a type combination the spec does not define for this
+    // op (e.g. m.sqrt(float2x2), m.transform(matrix, vector), m.mix(v, v,
+    // scalar), m.isNaN(float3)): report it instead of silently re-typing the
+    // argument. Overload text comes from the registry rows (kernel
+    // describeNoOverload).
+    const typeSeen = (idx: number): string =>
+      isLiteralish(argNodes[idx]) ? literalTypeText(argNodes[idx]) : this.typeOfExpr(argExprs[idx]);
+    const mismatch = argNodes.some((n, idx) => {
+      const sockType = row.inputs[idx].type;
+      const want = (isGenericSig(sockType) ? pinned : sockType) as TypeSig;
+      if (isLiteralish(n)) {
+        // Only an array literal's length is a real shape claim.
+        return Node.isArrayLiteralExpression(n) && !literalShapeCompatible(n, want);
+      }
+      const have = this.typeOfExpr(argExprs[idx]);
+      return have !== want && !(have === "int" && want === "float");
+    });
+    if (mismatch) {
+      fail(
+        "GI143",
+        call,
+        describeNoOverload(op, argNodes.map((_, idx) => typeSeen(idx))).replace(`${op}:`, `m.${fnName}(...) (${op}):`)
+      );
+    }
     const inputTypesByName: Record<string, TypeSig> = {};
     row.inputs.forEach((s, idx) => {
       inputTypesByName[s.name] = (isGenericSig(s.type) ? pinned : s.type) as TypeSig;
     });
     const overload = resolveOverload(op, inputTypesByName);
     if (!overload) {
-      fail("GI143", call, `could not resolve overload for op "${op}" with inputs ${JSON.stringify(inputTypesByName)}`);
+      // Spec defines no overload of this op for the argument types seen
+      // (see kernel registry rows / describeNoOverload).
+      fail("GI143", call, describeNoOverload(op, row.inputs.map((s) => inputTypesByName[s.name])).replace(`${op}:`, `m.${fnName}(...) (${op}):`));
     }
     const resultSocket = socket && socket !== "value" ? socket : undefined;
     if (resultSocket !== undefined && !(resultSocket in overload.outputs)) {
@@ -2645,6 +2693,12 @@ class ModuleParser {
   private tempTypeById = new Map<string, IRType>();
 }
 
+function literalTypeText(node: Node): string {
+  if (Node.isArrayLiteralExpression(node)) return `${node.getElements().length}-element array literal`;
+  if (node.getKind() === SyntaxKind.TrueKeyword || node.getKind() === SyntaxKind.FalseKeyword) return "bool";
+  return "number literal";
+}
+
 function tryLiteralNumber(expr: Node): number | undefined {
   if (Node.isNumericLiteral(expr)) {
     return Number(expr.getText().replace(/_/g, "")); // see readNumber: getLiteralValue() mangles denormals
@@ -2699,7 +2753,7 @@ function literalShape(node: Node): number | "bool" | undefined {
 }
 
 // Is `node`'s literal shape consistent with a candidate row's declared
-// socket type `sigType` at the same argument index? Generic (F/V/M/T)
+// socket type `sigType` at the same argument index? Generic (F/N/M/T)
 // sockets and sockets with no usable shape signal are always considered
 // compatible (this is a FILTER, not a resolver — it should only ever narrow
 // candidates it has real evidence against, never invent a false rejection).
@@ -2707,7 +2761,7 @@ function literalShape(node: Node): number | "bool" | undefined {
 // 4 and stay indistinguishable by this check alone — see disambiguateOverload's
 // doc comment on why combining this across multiple args still resolves
 // math/transform's rows even though no single arg does.
-function literalShapeCompatible(node: Node, sigType: TypeSig | "F" | "V" | "M" | "T" | undefined): boolean {
+function literalShapeCompatible(node: Node, sigType: TypeSig | "F" | "N" | "M" | "T" | undefined): boolean {
   if (!sigType || isGenericSig(sigType)) {
     return true;
   }

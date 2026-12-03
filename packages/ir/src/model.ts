@@ -101,6 +101,51 @@ export function eventExtraValues(event: IREvent | undefined): IREventValue[] {
   return (event?.values ?? []).filter((v) => !(EVENT_STANDARD_VALUES as readonly string[]).includes(v.name));
 }
 
+// Spec L5046-L5088 (event declarations) and L4548-L4635 (event/send,
+// event/receive): the value sockets of event/send and event/receive come ONLY
+// from the declaration's `values`; none of the four standard names is a
+// registry output any more. The IR payload tuple still reserves slots 0..3
+// for the four standard names (shared by every emitter/runtime), so a slot
+// the event does NOT declare is an inert filler that export must elide.
+export function eventDeclaredValueNames(event: IREvent | undefined): Set<string> {
+  return new Set((event?.values ?? []).map((v) => v.name));
+}
+
+// True for the type-default filler the importer/parsers use for payload slots
+// that carry no information (false / 0 / 0.0).
+export function isPayloadFiller(expr: { k: string; data?: ReadonlyArray<unknown> }): boolean {
+  return expr.k === "const" && (expr.data ?? []).every((d) => d === false || d === 0 || d === "");
+}
+
+// Payload slots (tuple order) whose argument carries information although the
+// event does not declare that value. Returns {name, index} pairs; only the
+// four standard slots can be undeclared-but-present (extras come FROM the
+// declaration).
+export function undeclaredPayloadArgs(event: IREvent | undefined, args: ReadonlyArray<{ k: string; data?: ReadonlyArray<unknown> }>): Array<{ name: string; index: number }> {
+  const declared = eventDeclaredValueNames(event);
+  const bad: Array<{ name: string; index: number }> = [];
+  EVENT_STANDARD_VALUES.forEach((name, index) => {
+    const a = args[index];
+    if (a && !declared.has(name) && !isPayloadFiller(a)) {
+      bad.push({ name, index });
+    }
+  });
+  return bad;
+}
+
+// Handler params of an event/receive handler for `event`: the declared
+// standard values, then `event` (ref), then the declared extras (spec L4597-
+// L4635 + L5046: only declared values exist as receive outputs).
+export function receiveHandlerParams(event: IREvent | undefined): IRHandlerParam[] {
+  const values = event?.values ?? [];
+  const std = values.filter((v) => (EVENT_STANDARD_VALUES as readonly string[]).includes(v.name));
+  return [
+    ...std.map((v) => ({ name: v.name, type: v.type })),
+    { name: "event", type: "ref" as IRType },
+    ...eventExtraValues(event).map((v) => ({ name: v.name, type: v.type }))
+  ];
+}
+
 export type StateKind = "doN" | "multiGate" | "waitAll" | "throttle" | "for" | "delay";
 
 export interface IRStateSlot {

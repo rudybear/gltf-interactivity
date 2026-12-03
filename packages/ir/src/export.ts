@@ -34,7 +34,7 @@
 //     `variable/set` graph node (never re-merged with an adjacent one into a
 //     multi-variable node) — always spec-valid, just not maximally compact.
 import { formatValueArray, getOpSpec, type TypeSig } from "@gltfi/kernel";
-import { EVENT_STANDARD_VALUES, eventExtraValues } from "./model.js";
+import { EVENT_STANDARD_VALUES, eventDeclaredValueNames, eventExtraValues, undeclaredPayloadArgs } from "./model.js";
 import { formatPointerTemplate, pointerTemplateParams } from "./pointer.js";
 import type {
   Cont,
@@ -58,7 +58,12 @@ export type GraphJson = {
   types?: Array<{ signature: string }>;
   variables?: Array<{ name?: string; type: number; value: Array<number | boolean | string> }>;
   events?: Array<{ id?: string; values?: Record<string, { type: number; value: Array<number | boolean | string> }> }>;
-  declarations?: Array<{ op: string }>;
+  declarations?: Array<{
+    op: string;
+    extension?: string;
+    inputValueSockets?: Record<string, { type: number }>;
+    outputValueSockets?: Record<string, { type: number }>;
+  }>;
   nodes?: GraphNode[];
 };
 
@@ -213,19 +218,32 @@ class Exporter {
     }));
 
     const nonEmpty = <T>(arr: T[]): T[] | undefined => (arr.length > 0 ? arr : undefined);
+    // Ops owned by another extension (KHR_node_selectability / _hoverability)
+    // must name it in `extension` (spec; validator GV127) AND, because the
+    // implementation cannot know them from the core spec, declare their value
+    // sockets (spec L5116-L5118: `inputValueSockets` / `outputValueSockets`
+    // MUST be present when the op uses such sockets). Computed before `types`
+    // is read so the socket types land in `typeOrder`.
+    const declarations: NonNullable<GraphJson["declarations"]> = this.declOrder.map((op) => {
+      const spec = getOpSpec(op);
+      if (spec?.extension === undefined) {
+        return { op };
+      }
+      const row = spec.overloads[0];
+      const sockets = (list: Array<{ name: string; type: string }>) =>
+        list.length > 0 ? Object.fromEntries(list.map((x) => [x.name, { type: this.typeIndex(x.type as IRType) }])) : undefined;
+      const decl: NonNullable<GraphJson["declarations"]>[number] = { op, extension: spec.extension };
+      const ins = sockets(row?.inputs ?? []);
+      const outs = sockets(row?.outputs ?? []);
+      if (ins) decl.inputValueSockets = ins;
+      if (outs) decl.outputValueSockets = outs;
+      return decl;
+    });
     const graph: GraphJson = {
       types: nonEmpty(this.typeOrder.map((t) => ({ signature: t }))),
       variables: nonEmpty(variables),
       events: nonEmpty([...events, ...loopEvents]),
-      // Ops owned by another extension (KHR_node_selectability / _hoverability)
-      // must name it in `extension` (spec; validator GV127). Same registry the
-      // validator and importGraph's isSupportedDeclaration consult.
-      declarations: nonEmpty(
-        this.declOrder.map((op) => {
-          const extension = getOpSpec(op)?.extension;
-          return extension !== undefined ? { op, extension } : { op };
-        })
-      ),
+      declarations: nonEmpty(declarations),
       nodes: nonEmpty(nodes)
     };
     for (const key of Object.keys(graph) as Array<keyof GraphJson>) {
@@ -302,13 +320,27 @@ class Exporter {
       config.event = this.cfgInt(h.eventRef ?? 0);
     } else if (h.kind === "onSelect") {
       config.nodeIndex = this.cfgInt(Number((h.config as { nodeIndex?: number } | undefined)?.nodeIndex ?? -1));
-      config.stopPropagation = this.cfgBool(Boolean((h.config as { stopPropagation?: boolean } | undefined)?.stopPropagation));
+      // No `stopPropagation` configuration: KHR_node_selectability README
+      // L89-L112 defines only `nodeIndex`. The source-level
+      // rt.onSelect(nodeIndex, true, fn) sugar lowers below to a leading
+      // event/stopPropagation node (spec L4504-L4547).
     } else if (h.kind === "onHoverIn" || h.kind === "onHoverOut") {
       config.nodeIndex = this.cfgInt(Number((h.config as { nodeIndex?: number } | undefined)?.nodeIndex ?? -1));
     }
     const rootId = this.allocNode(op, config);
     const scope: SiteScope = { tempRef: new Map(), handlerRoot: rootId };
-    const entry = this.buildStmtList(flattenStmts([h.body]), scope);
+    let body: IRStmt = h.body;
+    if (h.kind === "onSelect" && (h.config as { stopPropagation?: boolean } | undefined)?.stopPropagation === true) {
+      const head = flattenStmts([h.body])[0];
+      const alreadyStops = head?.k === "stopPropagation" && head.stopImmediate.k === "const" && head.stopImmediate.data[0] === false;
+      if (!alreadyStops) {
+        body = {
+          k: "seq",
+          stmts: [{ k: "stopPropagation", stopImmediate: { k: "const", type: "bool", data: [false] }, config: {} }, h.body]
+        };
+      }
+    }
+    const entry = this.buildStmtList(flattenStmts([body]), scope);
     if (entry) {
       this.nodes.get(rootId)!.flows.out = entry;
     }
@@ -593,8 +625,21 @@ class Exporter {
           ...EVENT_STANDARD_VALUES,
           ...eventExtraValues(this.module.events[stmt.eventId]).map((v) => v.name)
         ];
+        // Spec L5046 / L4548-L4596: only values the event declares become
+        // sockets. Filler for undeclared standard slots is elided; a
+        // non-default argument for one is an error.
+        const ev = this.module.events[stmt.eventId];
+        const declared = eventDeclaredValueNames(ev);
+        for (const bad of undeclaredPayloadArgs(ev, stmt.args)) {
+          this.error(
+            "GI213",
+            `event ${ev?.name ?? stmt.eventId} does not declare payload value ${bad.name} (spec L5046: event value sockets come from the event declaration)`
+          );
+        }
         stmt.args.forEach((a, i) => {
-          b.values[keys[i]] = this.buildValueRef(a, scope);
+          if (declared.has(keys[i])) {
+            b.values[keys[i]] = this.buildValueRef(a, scope);
+          }
         });
         return { entry: { node: id, socket: "in" }, openSocket: { node: id, socket: "out" } };
       }
@@ -1065,7 +1110,7 @@ class Exporter {
     const spec = getOpSpec(b.op);
     if (spec && spec.overloads.length === 1 && spec.configSockets !== "eventPayload") {
       const row = spec.overloads[0];
-      if (row.inputs.every((i) => i.type !== "F" && i.type !== "V" && i.type !== "M" && i.type !== "T")) {
+      if (row.inputs.every((i) => i.type !== "F" && i.type !== "N" && i.type !== "M" && i.type !== "T")) {
         for (const input of row.inputs) {
           if (!(input.name in values)) {
             values[input.name] = { type: this.typeIndex(input.type as IRType) };

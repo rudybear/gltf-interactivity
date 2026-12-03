@@ -57,7 +57,6 @@ describe("parseModuleCs - onSelect/onHoverIn/onHoverOut handler registrations", 
         config: { nodeIndex: 7, stopPropagation: true },
         params: [
           { name: "selectedNode", type: "ref" },
-          { name: "selectedNodeIndex", type: "int" },
           { name: "controllerIndex", type: "int" },
           { name: "selectionPoint", type: "float3" },
           { name: "selectionRayOrigin", type: "float3" },
@@ -75,12 +74,16 @@ describe("parseModuleCs - onSelect/onHoverIn/onHoverOut handler registrations", 
     expect(parsed.handlers).toHaveLength(1);
     expect(parsed.handlers[0].kind).toBe("onSelect");
     expect(parsed.handlers[0].config).toEqual({ nodeIndex: 7, stopPropagation: true });
+    // stopPropagation is source sugar only (KHR_node_selectability README
+    // L89-L112 has no such config): it exports as a leading
+    // event/stopPropagation node (spec L4504-L4547).
 
     const { graph, diagnostics: exportDiags } = exportGraph(parsed);
     expect(exportDiags.filter((d) => d.severity === "error")).toEqual([]);
     const onSelectNode = graph.nodes.find((n) => graph.declarations[n.declaration].op === "event/onSelect");
     expect(onSelectNode).toBeDefined();
-    expect(onSelectNode!.configuration).toEqual({ nodeIndex: { value: [7] }, stopPropagation: { value: [true] } });
+    expect(onSelectNode!.configuration).toEqual({ nodeIndex: { value: [7] } });
+    expect(graph.nodes.some((n) => graph.declarations[n.declaration].op === "event/stopPropagation")).toBe(true);
   });
 
   it.each([
@@ -118,6 +121,35 @@ describe("parseModuleCs - onSelect/onHoverIn/onHoverOut handler registrations", 
     expect(node!.configuration).toEqual({ nodeIndex: { value: [nodeIndex] } });
   });
 
+  // KHR_node_selectability README L89-L98: event/onSelect has no
+  // selectedNodeIndex output. A source that still reads it is a clear compile
+  // error (not a silently-unbound identifier).
+  it("rejects a read of the removed selectedNodeIndex handler param with a clear error", () => {
+    const module = baseModule([
+      {
+        kind: "onSelect",
+        config: { nodeIndex: -1 },
+        params: [
+          { name: "selectedNode", type: "ref" },
+          { name: "controllerIndex", type: "int" },
+          { name: "selectionPoint", type: "float3" },
+          { name: "selectionRayOrigin", type: "float3" },
+          { name: "event", type: "ref" }
+        ],
+        body: { k: "seq", stmts: [{ k: "setVar", varId: 0, expr: { k: "param", name: "controllerIndex", type: "int" } }] }
+      }
+    ]);
+    module.variables = [{ name: "idx", type: "int", initial: { type: "int", data: [0] } }];
+    const { code } = emitModuleCs(module);
+    const bad = code.replace(/ControllerIndex/g, "SelectedNodeIndex");
+    expect(bad).not.toBe(code);
+    const { diagnostics } = parseModuleCs(bad);
+    const errors = diagnostics.filter((d) => d.severity === "error");
+    expect(errors.length, bad).toBeGreaterThan(0);
+    expect(errors[0].message).toContain("selectedNodeIndex");
+    expect(errors[0].message).toContain("README L89-L98");
+  });
+
   // Regression mirroring parse-ts's GI150/parse-lua's GL150/parse-py's
   // GP150 fix: a handler param (read directly off the handler's own typed
   // `SelectParams selectParams` parameter — no destructuring in this
@@ -137,8 +169,7 @@ describe("parseModuleCs - onSelect/onHoverIn/onHoverOut handler registrations", 
           config: { nodeIndex: -1, stopPropagation: false },
           params: [
             { name: "selectedNode", type: "ref" },
-            { name: "selectedNodeIndex", type: "int" },
-            { name: "controllerIndex", type: "int" },
+              { name: "controllerIndex", type: "int" },
             { name: "selectionPoint", type: "float3" },
             { name: "selectionRayOrigin", type: "float3" },
             { name: "event", type: "ref" }
@@ -158,7 +189,7 @@ describe("parseModuleCs - onSelect/onHoverIn/onHoverOut handler registrations", 
                       { k: "lit", text: "translation" }
                     ]
                   },
-                  args: [{ k: "param", name: "selectedNodeIndex", type: "int" }],
+                  args: [{ k: "param", name: "controllerIndex", type: "int" }],
                   type: "float3",
                   valueType: "float3",
                   wantIsValid: false

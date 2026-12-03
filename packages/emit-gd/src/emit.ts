@@ -1489,7 +1489,6 @@ class Emitter {
     // array above (see this file's header note).
     if (ctx.kind === "onSelect") {
       if (name === "selectedNode") return 'params["selectedNode"]';
-      if (name === "selectedNodeIndex") return 'params["selectedNodeIndex"]';
       if (name === "controllerIndex") return 'params["controllerIndex"]';
       if (name === "selectionPoint") return 'params["selectionPoint"]';
       if (name === "selectionRayOrigin") return 'params["selectionRayOrigin"]';

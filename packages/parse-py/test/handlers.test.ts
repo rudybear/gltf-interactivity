@@ -47,7 +47,6 @@ describe("parseModulePy - onSelect/onHoverIn/onHoverOut handler registrations", 
         config: { nodeIndex: 7, stopPropagation: true },
         params: [
           { name: "selectedNode", type: "ref" },
-          { name: "selectedNodeIndex", type: "int" },
           { name: "controllerIndex", type: "int" },
           { name: "selectionPoint", type: "float3" },
           { name: "selectionRayOrigin", type: "float3" },
@@ -65,12 +64,16 @@ describe("parseModulePy - onSelect/onHoverIn/onHoverOut handler registrations", 
     expect(parsed.handlers).toHaveLength(1);
     expect(parsed.handlers[0].kind).toBe("onSelect");
     expect(parsed.handlers[0].config).toEqual({ nodeIndex: 7, stopPropagation: true });
+    // stopPropagation is source sugar only (KHR_node_selectability README
+    // L89-L112 has no such config): it exports as a leading
+    // event/stopPropagation node (spec L4504-L4547).
 
     const { graph, diagnostics: exportDiags } = exportGraph(parsed);
     expect(exportDiags.filter((d) => d.severity === "error")).toEqual([]);
     const onSelectNode = graph.nodes.find((n) => graph.declarations[n.declaration].op === "event/onSelect");
     expect(onSelectNode).toBeDefined();
-    expect(onSelectNode!.configuration).toEqual({ nodeIndex: { value: [7] }, stopPropagation: { value: [true] } });
+    expect(onSelectNode!.configuration).toEqual({ nodeIndex: { value: [7] } });
+    expect(graph.nodes.some((n) => graph.declarations[n.declaration].op === "event/stopPropagation")).toBe(true);
   });
 
   it.each([
@@ -108,6 +111,39 @@ describe("parseModulePy - onSelect/onHoverIn/onHoverOut handler registrations", 
     expect(node!.configuration).toEqual({ nodeIndex: { value: [nodeIndex] } });
   });
 
+  // KHR_node_selectability README L89-L98: event/onSelect has no
+  // selectedNodeIndex output. A source that still reads it is a clear compile
+  // error (not a silently-unbound identifier).
+  it("rejects a read of the removed selectedNodeIndex handler param with a clear error", () => {
+    const module = baseModule([
+      {
+        kind: "onSelect",
+        config: { nodeIndex: -1 },
+        params: [
+          { name: "selectedNode", type: "ref" },
+          { name: "controllerIndex", type: "int" },
+          { name: "selectionPoint", type: "float3" },
+          { name: "selectionRayOrigin", type: "float3" },
+          { name: "event", type: "ref" }
+        ],
+        body: { k: "seq", stmts: [{ k: "setVar", varId: 0, expr: { k: "param", name: "controllerIndex", type: "int" } }] }
+      }
+    ]);
+    module.variables = [{ name: "idx", type: "int", initial: { type: "int", data: [0] } }];
+    const { code } = emitModulePy(module);
+    // The destructuring line still binds the spec names; only the body's own
+    // read is renamed to the removed param.
+    const lines = code.split("\n");
+    const destructAt = lines.reduce((acc, l, i) => (l.includes("selectedNode") && l.includes("params[") ? i : acc), -1);
+    const bad = lines.map((l, i) => (i > destructAt ? l.replace(/controller_index/g, "selected_node_index") : l)).join("\n");
+    expect(bad).not.toBe(code);
+    const { diagnostics } = parseModulePy(bad);
+    const errors = diagnostics.filter((d) => d.severity === "error");
+    expect(errors.length, bad).toBeGreaterThan(0);
+    expect(errors[0].message).toContain("selectedNodeIndex");
+    expect(errors[0].message).toContain("README L89-L98");
+  });
+
   // Regression mirroring parse-ts's GI150/parse-lua's GL150 fix: a handler
   // param (bound via the emitted destructuring tuple assignment) used as a
   // pointer-template arg — proves lowerPtrGet's ctx threading also covers
@@ -122,8 +158,8 @@ def build(rt: "Engine") -> None:
     E = rt.events({})
 
     def __on_select_0(params: dict) -> None:
-        selected_node, selected_node_index, controller_index, selection_point, selection_ray_origin = (params["selectedNode"], params["selectedNodeIndex"], params["controllerIndex"], params["selectionPoint"], params["selectionRayOrigin"])
-        V.pos = rt.ptr_get("/nodes/[n]/translation", {"n": selected_node_index}, "float3")["value"]
+        selected_node, controller_index, selection_point, selection_ray_origin = (params["selectedNode"], params["controllerIndex"], params["selectionPoint"], params["selectionRayOrigin"])
+        V.pos = rt.ptr_get("/nodes/[n]/translation", {"n": controller_index}, "float3")["value"]
     rt.on_select(-1, False, __on_select_0)
 `;
     const { module: parsed, diagnostics } = parseModulePy(code);

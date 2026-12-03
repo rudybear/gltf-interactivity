@@ -75,7 +75,7 @@ import type {
   StateRef,
   TempId
 } from "./model.js";
-import { eventExtraValues } from "./model.js";
+import { eventDeclaredValueNames, eventExtraValues, receiveHandlerParams } from "./model.js";
 import { parsePointerTemplate, pointerTemplateParams } from "./pointer.js";
 
 // ---------------------------------------------------------------------------
@@ -333,8 +333,11 @@ class Importer {
         out[o.name] = this.toIRType(o.type as TypeSig);
       }
       if (op === "event/receive") {
-        for (const extra of eventExtraValues(this.events[this.toIndex(this.configValue(nodeId, "event"))])) {
-          out[extra.name] = extra.type;
+        // Spec L4597-L4635, L5046: every output value socket other than
+        // `event` comes from the event declaration's values (the four
+        // standard names are no longer registry outputs).
+        for (const v of this.events[this.toIndex(this.configValue(nodeId, "event"))]?.values ?? []) {
+          out[v.name] = v.type;
         }
       }
       return out;
@@ -382,14 +385,15 @@ class Importer {
   }
 
   // Builds the probe resolveOverload uses to pick (and unify) an overload
-  // row. A fixed (non-generic) socket that some real graph over-widens (e.g.
-  // math/mix's scalar "c" fed a same-valued float2 broadcast — the
-  // interpreter tolerates this via valueToNumberArray(v)[0]) must not be fed
+  // row. A fixed (non-generic) socket that some real graph over-widens (a
+  // fixed-type socket fed a wider value than its row declares; math/mix's
+  // `c` is no longer such a case: it is the same generic type as a/b, spec
+  // L803) must not be fed
   // into the probe when it doesn't match any row's declared type: doing so
   // would disqualify the whole row even though a fixed socket never helps
   // *select* a row in the first place (resolveOverload already treats a
   // missing socket as "don't disqualify"; this just extends that leniency to
-  // a present-but-mismatched fixed socket). Generic (F/V/M/T) sockets are
+  // a present-but-mismatched fixed socket). Generic (F/N/M/T) sockets are
   // always fed through as-is since they're exactly what unification needs.
   private gatherDeclaredInputTypes(
     nodeId: number,
@@ -412,7 +416,7 @@ class Importer {
       if (!provided) {
         continue;
       }
-      const isGenericSocket = [...declaredTypes].some((t) => t === "F" || t === "V" || t === "M" || t === "T");
+      const isGenericSocket = [...declaredTypes].some((t) => t === "F" || t === "N" || t === "M" || t === "T");
       if (isGenericSocket || declaredTypes.has(provided)) {
         result[name] = provided;
       }
@@ -531,16 +535,15 @@ class Importer {
       let config: Record<string, unknown> | undefined;
       if (kind === "receive") {
         eventRef = this.toIndex(this.configValue(idx, "event"));
-        // Custom value sockets of the event definition beyond the four
-        // standard payload fields are additional handler params.
-        for (const extra of eventExtraValues(this.events[eventRef])) {
-          params.push({ name: extra.name, type: extra.type });
-        }
+        // Spec L5046: every declared value of the event (standard names
+        // included) is a handler param; undeclared ones are not.
+        params.length = 0;
+        params.push(...receiveHandlerParams(this.events[eventRef]));
       } else if (kind === "onSelect") {
-        config = {
-          nodeIndex: this.toIndex(this.configValue(idx, "nodeIndex") ?? -1),
-          stopPropagation: Boolean(this.configValue(idx, "stopPropagation"))
-        };
+        // KHR_node_selectability README L89-L112: configuration is `nodeIndex`
+        // only; stopping propagation is an explicit event/stopPropagation node
+        // (lowered by raiseStopPropagation), never a config flag.
+        config = { nodeIndex: this.toIndex(this.configValue(idx, "nodeIndex") ?? -1) };
       } else if (kind === "onHoverIn" || kind === "onHoverOut") {
         config = { nodeIndex: this.toIndex(this.configValue(idx, "nodeIndex") ?? -1) };
       }
@@ -733,14 +736,23 @@ class Importer {
 
   private raiseEventSend(nodeId: number): IRStmt {
     const eventId = this.toIndex(this.configValue(nodeId, "event"));
-    const roots: Array<{ key: string; type: IRType }> = [
-      { key: "boolParameter", type: "bool" },
-      { key: "intParameter", type: "int" },
-      { key: "floatParameter", type: "float" },
-      { key: "expectedDuration", type: "float" },
-      // Custom value sockets of the event definition (payload slots 4+).
+    // Spec L4548-L4596 / L5046: send's value sockets are exactly the event
+    // declaration's values. Payload tuple slots 0..3 are the four standard
+    // names (filler when undeclared), then the extras.
+    const declared = eventDeclaredValueNames(this.events[eventId]);
+    for (const key of Object.keys(this.node(nodeId).values ?? {})) {
+      if (!declared.has(key)) {
+        this.warn("GI014", nodeId, `event/send wires value socket "${key}" that event ${eventId} does not declare (spec L5046); dropped`);
+      }
+    }
+    const allKeys: Array<{ key: string; type: IRType }> = [
+      { key: "boolParameter", type: "bool" as IRType },
+      { key: "intParameter", type: "int" as IRType },
+      { key: "floatParameter", type: "float" as IRType },
+      { key: "expectedDuration", type: "float" as IRType },
       ...eventExtraValues(this.events[eventId]).map((v) => ({ key: v.name, type: v.type }))
     ];
+    const roots = allKeys.filter((r) => declared.has(r.key));
     const { lets, values } = this.materializeSite(nodeId, roots);
     // A payload socket the send node does not wire: the four standard fields
     // keep their historic zero (false/0/0/0) -- NOT the NaN float type-default
@@ -748,8 +760,8 @@ class Importer {
     // the event definition's initial value / type-default (spec "Receive":
     // unset output values hold the initial or type-default value).
     const extras = eventExtraValues(this.events[eventId]);
-    const args = roots.map((r) => {
-      if (this.node(nodeId).values?.[r.key]) {
+    const args = allKeys.map((r) => {
+      if (declared.has(r.key) && this.node(nodeId).values?.[r.key]) {
         return values[r.key];
       }
       const extra = extras.find((v) => v.name === r.key);
@@ -1107,8 +1119,8 @@ class Importer {
       const receiveEventIndex = op === "event/receive" ? this.toIndex(this.configValue(nodeId, "event")) : -1;
       if (
         op === "event/receive"
-        && (socket === "boolParameter" || socket === "intParameter" || socket === "floatParameter" || socket === "expectedDuration"
-          || eventExtraValues(this.events[receiveEventIndex]).some((v) => v.name === socket))
+        // Spec L4597-L4635, L5046: only DECLARED values are receive outputs.
+        && eventDeclaredValueNames(this.events[receiveEventIndex]).has(socket)
       ) {
         const eventIndex = receiveEventIndex;
         return {

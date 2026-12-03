@@ -75,9 +75,10 @@
 //    the bare `NAN`/`INF`/`-INF` token) — see ./gdscript-syntax.ts's own
 //    `Lexer.readNumber`/`Parser.parseAtom` — so a bare numeral's own token
 //    text alone (not `expected`) decides its IR type.
-import { getOpSpec, isGenericSig, lookupMFunctions, resolveOverload, type FnCandidate, type OpSpec, type TypeSig } from "@gltfi/kernel";
+import { getOpSpec, isGenericSig, genericFamily, describeNoOverload, lookupMFunctions, resolveOverload, type FnCandidate, type OpSpec, type TypeSig } from "@gltfi/kernel";
 import {
   eventExtraValues,
+  receiveHandlerParams,
   parsePointerTemplate,
   pointerTemplateParams,
   typeSigToIRType,
@@ -151,16 +152,13 @@ export function parseModuleGd(code: string): ParseResult {
 // Small free-function helpers over the generic GExpr/GStmt tree.
 // ---------------------------------------------------------------------------
 
-const F_FAMILY: readonly IRType[] = ["float", "float2", "float3", "float4", "float2x2", "float3x3", "float4x4"];
-const V_FAMILY: readonly IRType[] = ["float2", "float3", "float4"];
-const M_FAMILY: readonly IRType[] = ["float2x2", "float3x3", "float4x4"];
 
-function familyOf(generic: "F" | "V" | "M" | "T"): readonly IRType[] | null {
-  if (generic === "F") return F_FAMILY;
-  if (generic === "V") return V_FAMILY;
-  if (generic === "M") return M_FAMILY;
-  return null;
+// Generic families come from the kernel (genericFamily): F = float..float4x4,
+// N = floatN = float..float4 (spec L418), M = matrices, T = no family.
+function familyOf(generic: "F" | "N" | "M" | "T"): readonly IRType[] | null {
+  return genericFamily(generic) as readonly IRType[] | null;
 }
+const F_FAMILY: readonly IRType[] = genericFamily("F") as readonly IRType[];
 
 // See parse-py's/parse-lua's own `lengthToType` doc comment (identical
 // rationale): infers a concrete vector/matrix IRType from a literal's
@@ -243,7 +241,7 @@ function literalShape(node: GExpr): number | "bool" | undefined {
 // helper's doc comment for why this is intentionally count-only, and why
 // combining it across multiple args still resolves math/transform's rows
 // even though no single arg does).
-function literalShapeCompatible(node: GExpr, sigType: TypeSig | "F" | "V" | "M" | "T" | undefined): boolean {
+function literalShapeCompatible(node: GExpr, sigType: TypeSig | "F" | "N" | "M" | "T" | undefined): boolean {
   if (!sigType || isGenericSig(sigType)) {
     return true;
   }
@@ -304,7 +302,6 @@ const HANDLER_PARAMS: Record<HandlerKind, IRHandlerParam[]> = {
   // note), but that's a runtime concern, not a parse one.
   onSelect: [
     { name: "selectedNode", type: "ref" },
-    { name: "selectedNodeIndex", type: "int" },
     { name: "controllerIndex", type: "int" },
     { name: "selectionPoint", type: "float3" },
     { name: "selectionRayOrigin", type: "float3" },
@@ -329,9 +326,15 @@ const PAYLOAD_FIELDS = ["boolParameter", "intParameter", "floatParameter", "expe
 // destructuring exists in this backend at all (see emit-gd's header note),
 // so — unlike parse-ts/parse-lua/parse-py's separate "local param" tables —
 // this is the ONLY lookup table needed for these three handler kinds.
+// KHR_node_selectability README L89-L98: onSelect outputs are selectedNode,
+// controllerIndex, selectionPoint, selectionRayOrigin, event only - there is
+// no selectedNodeIndex output (removed; use selectedNode as a {name} pointer
+// template parameter).
+const SELECTED_NODE_INDEX_ERROR =
+  "event/onSelect has no `selectedNodeIndex` output (KHR_node_selectability README L89-L98); use `selectedNode` (ref) with a {name} reference template parameter in the pointer path";
+
 const ONSELECT_PARAM_KEY: Record<string, { name: string; type: IRType }> = {
   selectedNode: { name: "selectedNode", type: "ref" },
-  selectedNodeIndex: { name: "selectedNodeIndex", type: "int" },
   controllerIndex: { name: "controllerIndex", type: "int" },
   selectionPoint: { name: "selectionPoint", type: "float3" },
   selectionRayOrigin: { name: "selectionRayOrigin", type: "float3" }
@@ -541,7 +544,7 @@ class ModuleParser {
       // sockets (payload slots 4+) as params.
       const params =
         desc.kind === "receive" && desc.eventRef !== undefined
-          ? [...HANDLER_PARAMS.receive, ...eventExtraValues(this.events[desc.eventRef]).map((v) => ({ name: v.name, type: v.type }))]
+          ? receiveHandlerParams(this.events[desc.eventRef])
           : HANDLER_PARAMS[desc.kind];
       const body = this.lowerBlock(fn.body, { kind: "handler", handlerKind: desc.kind, eventRef: desc.eventRef });
       this.handlers.push({ kind: desc.kind, eventRef: desc.eventRef, config: desc.config, params, body });
@@ -652,7 +655,7 @@ class ModuleParser {
         if (nodeIndex === undefined) this.fail("GG104", "rt.on_select's first argument must be a numeric node-index literal");
         if (stopPropagation === undefined) this.fail("GG104", "rt.on_select's second argument must be a boolean literal (stop_propagation)");
         if (fnName === undefined) this.fail("GG104", "rt.on_select's third argument must be a bare function reference");
-        handlerDescs.push({ kind: "onSelect", config: { nodeIndex: Math.trunc(nodeIndex), stopPropagation }, funcName: fnName });
+        handlerDescs.push({ kind: "onSelect", config: stopPropagation ? { nodeIndex: Math.trunc(nodeIndex), stopPropagation: true } : { nodeIndex: Math.trunc(nodeIndex) }, funcName: fnName });
       } else if (attrName === "on_hover_in" || attrName === "on_hover_out") {
         const nodeIndex = numLit(args[0]);
         const fnName = identName(args[1]);
@@ -1479,6 +1482,7 @@ class ModuleParser {
       // parameter is read via a string-keyed subscript directly, mirroring
       // `payload[<N>]` above.
       if (base.t === "ident" && base.name === "params" && ctx.kind === "handler" && ctx.handlerKind === "onSelect" && expr.index.t === "str") {
+        if (expr.index.value === "selectedNodeIndex") this.fail("GG140", SELECTED_NODE_INDEX_ERROR);
         const p = ONSELECT_PARAM_KEY[expr.index.value];
         if (p) {
           return { k: "param", name: p.name, type: p.type };
@@ -1619,7 +1623,7 @@ class ModuleParser {
         argExprs[idx] = e;
         pinned = pinned ?? this.typeOfExpr(e);
       });
-      if (!pinned && expected && (!family || family.includes(expected))) pinned = expected;
+      if (!pinned && expected && row.outputs.some((o) => isGenericSig(o.type)) && (!family || family.includes(expected))) pinned = expected;
       if (!pinned) {
         for (let idx = 0; idx < row.inputs.length; idx += 1) {
           if (!isGenericSig(row.inputs[idx].type)) continue;
@@ -1640,12 +1644,27 @@ class ModuleParser {
       argExprs[idx] = this.lowerExpr(argNodes[idx], socketType, ctx);
     });
 
+    // No spec-defined overload for these argument types (e.g. m.sqrt(float2x2),
+    // spec L418 floatN-only; m.transform(matrix, vector), spec L1652-L1683 is
+    // vector-first; m.mix(vec, vec, scalar), spec L803; m.length(matrix)):
+    // clear compile error via kernel describeNoOverload, no per-element lowering.
+    // Actual (post-lowering) argument types: a float-family/matrix argument
+    // keeps its own type so a mismatch against the row (e.g. a matrix passed
+    // to an floatN-only op, a vector-first transform given matrix-first, a
+    // same-typed mix coefficient given a scalar) is detected instead of being
+    // papered over by the pinned/row type.
+    const actualTypes: string[] = row.inputs.map((s, idx) => {
+      const t = this.typeOfExpr(argExprs[idx]);
+      return t === "float" || t === "float2" || t === "float3" || t === "float4" || t === "float2x2" || t === "float3x3" || t === "float4x4" ? t : String(isGenericSig(s.type) ? pinned : s.type);
+    });
     const inputTypesByName: Record<string, TypeSig> = {};
-    row.inputs.forEach((s) => {
-      inputTypesByName[s.name] = (isGenericSig(s.type) ? pinned : s.type) as TypeSig;
+    row.inputs.forEach((s, idx) => {
+      inputTypesByName[s.name] = actualTypes[idx] as TypeSig;
     });
     const overload = resolveOverload(op, inputTypesByName);
-    if (!overload) this.fail("GG143", `could not resolve overload for op "${op}" with inputs ${JSON.stringify(inputTypesByName)}`);
+    if (!overload) {
+      this.fail("GG143", describeNoOverload(op, actualTypes));
+    }
     const resultSocket = socket && socket !== "value" ? socket : undefined;
     if (resultSocket !== undefined && !(resultSocket in overload.outputs)) this.fail("GG143", `op "${op}" has no output socket "${resultSocket}"`);
     return { k: "op", op, overload, args: argExprs, socket: resultSocket };
@@ -1656,7 +1675,7 @@ class ModuleParser {
   // (port of that file's bug #18 fix, task #21): an all-literal call like
   // `m.transform([1,2,3,4],[...16 elems])` has no non-literal arg for the
   // loop above to probe, so it used to fall straight through to
-  // candidates[0], mistyping both literals as (float4x4,float3) regardless
+  // candidates[0], mistyping both literals as the first (then four-row) transform candidate regardless
   // of their actual lengths.
   private disambiguateOverload(candidates: FnCandidate[], spec: OpSpec, argNodes: GExpr[], expected: IRType | undefined, ctx: Ctx): number {
     for (let idx = 0; idx < argNodes.length; idx += 1) {

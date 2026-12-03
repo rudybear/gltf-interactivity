@@ -734,8 +734,8 @@ class Emitter {
       this.push(`def ${name}(params: dict) -> None:`);
       this.indent += 1;
       this.push(
-        "selected_node, selected_node_index, controller_index, selection_point, selection_ray_origin = " +
-          '(params["selectedNode"], params["selectedNodeIndex"], params["controllerIndex"], params["selectionPoint"], params["selectionRayOrigin"])'
+        "selected_node, controller_index, selection_point, selection_ray_origin = " +
+          '(params["selectedNode"], params["controllerIndex"], params["selectionPoint"], params["selectionRayOrigin"])'
       );
       this.emitHandlerBody(handler.body);
       this.indent -= 1;
@@ -1314,7 +1314,6 @@ class Emitter {
     // one identifier per named socket.
     if (ctx.kind === "onSelect") {
       if (name === "selectedNode") return "selected_node";
-      if (name === "selectedNodeIndex") return "selected_node_index";
       if (name === "controllerIndex") return "controller_index";
       if (name === "selectionPoint") return "selection_point";
       if (name === "selectionRayOrigin") return "selection_ray_origin";

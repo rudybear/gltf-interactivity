@@ -17,8 +17,8 @@
 //   3. The GI150 regression this same prerequisite fixes: lowerPtrGet used
 //      to hard-code `{kind: "proc"}` as its context instead of threading
 //      the real one, so a pointer-template arg referencing a handler param
-//      (e.g. onSelect's selectedNodeIndex) failed to resolve even though
-//      it's a perfectly legal int identifier in that scope.
+//      (e.g. onSelect's selectedNode) failed to resolve even though
+//      it's a perfectly legal ref identifier in that scope.
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { createRuntimeFromGlbFile } from "@gltfi/runtime/node";
@@ -46,7 +46,6 @@ describe("parseModule - onSelect/onHoverIn/onHoverOut handler registrations", ()
         config: { nodeIndex: 7, stopPropagation: true },
         params: [
           { name: "selectedNode", type: "ref" },
-          { name: "selectedNodeIndex", type: "int" },
           { name: "controllerIndex", type: "int" },
           { name: "selectionPoint", type: "float3" },
           { name: "selectionRayOrigin", type: "float3" },
@@ -70,7 +69,15 @@ describe("parseModule - onSelect/onHoverIn/onHoverOut handler registrations", ()
     const handlerNode = graph.nodes[graph.nodes.length - 1] ?? graph.nodes[0];
     const onSelectNode = graph.nodes.find((n) => graph.declarations[n.declaration].op === "event/onSelect");
     expect(onSelectNode).toBeDefined();
-    expect(onSelectNode!.configuration).toEqual({ nodeIndex: { value: [7] }, stopPropagation: { value: [true] } });
+    // KHR_node_selectability README L89-L112: configuration is nodeIndex only;
+    // stopPropagation sugar lowers to a leading event/stopPropagation node
+    // (spec L4504-L4547) wired to the handler's `event` output.
+    expect(onSelectNode!.configuration).toEqual({ nodeIndex: { value: [7] } });
+    const stopNode = graph.nodes.find((n) => graph.declarations[n.declaration].op === "event/stopPropagation");
+    expect(stopNode).toBeDefined();
+    expect(stopNode!.values?.stopImmediate).toMatchObject({ value: [false] });
+    expect(stopNode!.values?.event).toMatchObject({ socket: "event" });
+    expect(graph.nodes[graph.nodes.indexOf(onSelectNode!)].flows?.out?.node).toBe(graph.nodes.indexOf(stopNode!));
     void handlerNode;
   });
 
@@ -111,8 +118,8 @@ describe("parseModule - onSelect/onHoverIn/onHoverOut handler registrations", ()
   // GI150 regression: a handler param (bound via the emitted `const {...} =
   // params;` destructure) used as a pointer-template arg — lowerPtrGet used
   // to hard-code `{kind: "proc"}` regardless of the actual call site, so
-  // this failed with "unresolved identifier" even though selectedNodeIndex
-  // is a perfectly legal int in an onSelect handler body.
+  // this failed with "unresolved identifier" even though selectedNode
+  // is a perfectly legal ref in an onSelect handler body.
   it("accepts a handler param as a ptrGet pointer-template arg (lowerPtrGet ctx threading)", () => {
     const code = `
 import { createEngine } from "@gltfi/runtime-lib";
@@ -120,8 +127,8 @@ export default createEngine((rt) => {
   const V = rt.vars({ pos: rt.float3(0, 0, 0) });
   const E = rt.events({});
   rt.onSelect(-1, false, (params) => {
-    const { selectedNode, selectedNodeIndex, controllerIndex, selectionPoint, selectionRayOrigin } = params;
-    V.pos = rt.ptrGet("/nodes/[n]/translation", { n: selectedNodeIndex }, "float3").value;
+    const { selectedNode, controllerIndex, selectionPoint, selectionRayOrigin } = params;
+    V.pos = rt.ptrGet("/nodes/{n}/translation", { n: selectedNode }, "float3").value;
   });
 });
 `;

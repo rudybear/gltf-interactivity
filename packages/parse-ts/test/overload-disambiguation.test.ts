@@ -1,9 +1,9 @@
 // Regression coverage for bug #18: disambiguateOverload (src/index.ts)
 // skipped literal-ish args entirely, so an all-literal call to a fn name
 // with multiple FIXED-type candidate rows fell through to candidates[0]
-// unconditionally. math/transform is the sharpest case — it registers FOUR
-// rows under one `m.transform` name ((float4x4,float3), (float3,float4x4),
-// (float4x4,float4), (float4,float4x4) — see @gltfi/kernel's registry.ts
+// unconditionally. math/transform is the sharpest case — it registered FOUR
+// rows under one `m.transform` name (now THREE, vector first, spec L1652-L1683:
+// (float2,float2x2), (float3,float3x3), (float4,float4x4) — see @gltfi/kernel's registry.ts
 // ~line 283), and every corpus call site passes two array LITERALS, so the
 // old code always mistyped the call as (float4x4,float3) regardless of the
 // literals' actual lengths. See docs/design/ir-and-transpiler.md and the R#
@@ -46,8 +46,10 @@ describe("disambiguateOverload - literal-shape filtering (#18)", () => {
     expect(expr.args[1]).toMatchObject({ k: "const", type: "float4x4", data: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1] });
   });
 
-  it("m.transform(float4x4-literal, float3-literal) resolves to the (float4x4,float3)->float3 row (order-agnostic)", () => {
-    const code = wrap("rt.float3(0,0,0)", "V.result = m.transform([1,0,0,0,0,1,0,0,0,0,1,0,1,0,0,1],[1,2,3]);");
+  // Spec L1652-L1683: math/transform has exactly three rows, VECTOR FIRST:
+  // (float2,float2x2), (float3,float3x3), (float4,float4x4).
+  it("m.transform(float3-literal, float3x3-literal) resolves to the (float3,float3x3)->float3 row", () => {
+    const code = wrap("rt.float3(0,0,0)", "V.result = m.transform([1,2,3],[1,0,0,0,1,0,0,0,1]);");
     const { module, diagnostics } = parseModule(code);
     expect(diagnostics.filter((d) => d.severity === "error"), code).toEqual([]);
 
@@ -56,22 +58,31 @@ describe("disambiguateOverload - literal-shape filtering (#18)", () => {
     const expr = setVar && setVar.k === "setVar" ? setVar.expr : undefined;
     if (expr?.k !== "op") throw new Error("expected op expr");
 
-    expect(expr.overload.inputs).toEqual({ a: "float4x4", b: "float3" });
+    expect(expr.overload.inputs).toEqual({ a: "float3", b: "float3x3" });
     expect(expr.overload.outputs).toEqual({ value: "float3" });
   });
 
-  it("m.transform(float3-literal, float4x4-literal) resolves to the (float3,float4x4)->float3 row", () => {
-    const code = wrap("rt.float3(0,0,0)", "V.result = m.transform([1,2,3],[1,0,0,0,0,1,0,0,0,0,1,0,1,0,0,1]);");
+  it("m.transform(float2-literal, float2x2-literal) resolves to the (float2,float2x2)->float2 row", () => {
+    const code = wrap("rt.float2(0,0)", "V.result = m.transform([1,2],[1,0,0,1]);");
     const { module, diagnostics } = parseModule(code);
     expect(diagnostics.filter((d) => d.severity === "error"), code).toEqual([]);
-
     const stmt = module.handlers[0]?.body;
     const setVar = stmt && stmt.k === "seq" ? stmt.stmts[0] : undefined;
     const expr = setVar && setVar.k === "setVar" ? setVar.expr : undefined;
     if (expr?.k !== "op") throw new Error("expected op expr");
+    expect(expr.overload.inputs).toEqual({ a: "float2", b: "float2x2" });
+  });
 
-    expect(expr.overload.inputs).toEqual({ a: "float3", b: "float4x4" });
-    expect(expr.overload.outputs).toEqual({ value: "float3" });
+  // The removed (matrix-first / float3 x float4x4) forms are a clear error.
+  it.each([
+    ["matrix-first (float4x4, float3)", "rt.float3(0,0,0)", "m.transform([1,0,0,0,0,1,0,0,0,0,1,0,1,0,0,1],[1,2,3])"],
+    ["float3 x float4x4", "rt.float3(0,0,0)", "m.transform([1,2,3],[1,0,0,0,0,1,0,0,0,0,1,0,1,0,0,1])"]
+  ])("m.transform %s is rejected naming the spec overloads", (_label, decl, call) => {
+    const { diagnostics } = parseModule(wrap(decl, `V.result = ${call};`));
+    const errs = diagnostics.filter((d) => d.severity === "error");
+    expect(errs.length).toBeGreaterThan(0);
+    expect(errs[0].message).toContain("math/transform");
+    expect(errs[0].message).toContain("a: float3, b: float3x3");
   });
 
   // lt/le/gt/ge's float-vs-int collision is NOT resolved by literal shape

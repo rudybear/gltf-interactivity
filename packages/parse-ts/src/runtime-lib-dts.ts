@@ -85,13 +85,13 @@ declare module "@gltfi/runtime-lib" {
     onReceive(eventIndex: number, fn: (payload: EventPayload) => void): void;
     // KHR_node_selectability/hoverability (see emit-ts's emitHandler
     // "onSelect"/"onHoverIn"/"onHoverOut" cases for the exact emitted call
-    // shape and params destructure this mirrors).
+    // shape and params destructure this mirrors). No selectedNodeIndex (absent):
+    // KHR_node_selectability README L89-L98.
     onSelect(
       nodeIndex: number,
       stopPropagation: boolean,
       fn: (params: {
         selectedNode: string;
-        selectedNodeIndex: number;
         controllerIndex: number;
         selectionPoint: number[];
         selectionRayOrigin: number[];

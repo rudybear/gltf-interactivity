@@ -45,7 +45,6 @@ describe("parseModuleLua - onSelect/onHoverIn/onHoverOut handler registrations",
         config: { nodeIndex: 7, stopPropagation: true },
         params: [
           { name: "selectedNode", type: "ref" },
-          { name: "selectedNodeIndex", type: "int" },
           { name: "controllerIndex", type: "int" },
           { name: "selectionPoint", type: "float3" },
           { name: "selectionRayOrigin", type: "float3" },
@@ -63,12 +62,16 @@ describe("parseModuleLua - onSelect/onHoverIn/onHoverOut handler registrations",
     expect(parsed.handlers).toHaveLength(1);
     expect(parsed.handlers[0].kind).toBe("onSelect");
     expect(parsed.handlers[0].config).toEqual({ nodeIndex: 7, stopPropagation: true });
+    // stopPropagation is source sugar only (KHR_node_selectability README
+    // L89-L112 has no such config): it exports as a leading
+    // event/stopPropagation node (spec L4504-L4547).
 
     const { graph, diagnostics: exportDiags } = exportGraph(parsed);
     expect(exportDiags.filter((d) => d.severity === "error")).toEqual([]);
     const onSelectNode = graph.nodes.find((n) => graph.declarations[n.declaration].op === "event/onSelect");
     expect(onSelectNode).toBeDefined();
-    expect(onSelectNode!.configuration).toEqual({ nodeIndex: { value: [7] }, stopPropagation: { value: [true] } });
+    expect(onSelectNode!.configuration).toEqual({ nodeIndex: { value: [7] } });
+    expect(graph.nodes.some((n) => graph.declarations[n.declaration].op === "event/stopPropagation")).toBe(true);
   });
 
   it.each([
@@ -105,6 +108,39 @@ describe("parseModuleLua - onSelect/onHoverIn/onHoverOut handler registrations",
     expect(node!.configuration).toEqual({ nodeIndex: { value: [nodeIndex] } });
   });
 
+  // KHR_node_selectability README L89-L98: event/onSelect has no
+  // selectedNodeIndex output. A source that still reads it is a clear compile
+  // error (not a silently-unbound identifier).
+  it("rejects a read of the removed selectedNodeIndex handler param with a clear error", () => {
+    const module = baseModule([
+      {
+        kind: "onSelect",
+        config: { nodeIndex: -1 },
+        params: [
+          { name: "selectedNode", type: "ref" },
+          { name: "controllerIndex", type: "int" },
+          { name: "selectionPoint", type: "float3" },
+          { name: "selectionRayOrigin", type: "float3" },
+          { name: "event", type: "ref" }
+        ],
+        body: { k: "seq", stmts: [{ k: "setVar", varId: 0, expr: { k: "param", name: "controllerIndex", type: "int" } }] }
+      }
+    ]);
+    module.variables = [{ name: "idx", type: "int", initial: { type: "int", data: [0] } }];
+    const { code } = emitModuleLua(module);
+    // The destructuring line still binds the spec names; only the body's own
+    // read is renamed to the removed param.
+    const lines = code.split("\n");
+    const destructAt = lines.reduce((acc, l, i) => (l.includes("selectedNode") && l.includes("params.") ? i : acc), -1);
+    const bad = lines.map((l, i) => (i > destructAt ? l.replace(/controllerIndex/g, "selectedNodeIndex") : l)).join("\n");
+    expect(bad).not.toBe(code);
+    const { diagnostics } = parseModuleLua(bad);
+    const errors = diagnostics.filter((d) => d.severity === "error");
+    expect(errors.length, bad).toBeGreaterThan(0);
+    expect(errors[0].message).toContain("selectedNodeIndex");
+    expect(errors[0].message).toContain("README L89-L98");
+  });
+
   // Regression mirroring parse-ts's GI150/ptr-ctx.test.ts's GL150 fix: a
   // handler param (bound via the emitted `local ... = params...`
   // multiple-assignment) used as a pointer-template arg — proves
@@ -116,9 +152,9 @@ return function(rt)
   local V = rt.vars({ { name = "pos", decl = rt.float3(0.0, 0.0, 0.0) } })
   local E = rt.events({})
   rt.onSelect(-1.0, false, function(params)
-    local selectedNode, selectedNodeIndex, controllerIndex, selectionPoint, selectionRayOrigin =
-      params.selectedNode, params.selectedNodeIndex, params.controllerIndex, params.selectionPoint, params.selectionRayOrigin
-    V.pos = rt.ptrGet("/nodes/[n]/translation", { n = selectedNodeIndex }, "float3").value
+    local selectedNode, controllerIndex, selectionPoint, selectionRayOrigin =
+      params.selectedNode, params.controllerIndex, params.selectionPoint, params.selectionRayOrigin
+    V.pos = rt.ptrGet("/nodes/[n]/translation", { n = controllerIndex }, "float3").value
   end)
 end
 `;
