@@ -1,0 +1,193 @@
+{
+  "glbFileName": "math_inverse_edges.glb",
+  "name": "gltf21/math_inverse_edges",
+  "tests": [
+    {
+      "name": "gltf21/math_inverse_edges",
+      "description": "",
+      "entryPoints": [],
+      "subTests": [
+        {
+          "name": "inverse 2x2 singular",
+          "resultVarId": 0,
+          "successResultVarId": 0,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "inverse 2x2 zero",
+          "resultVarId": 1,
+          "successResultVarId": 1,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "inverse 2x2 negative-zero",
+          "resultVarId": 2,
+          "successResultVarId": 2,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "inverse 2x2 NaN element",
+          "resultVarId": 3,
+          "successResultVarId": 3,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "inverse 2x2 all NaN",
+          "resultVarId": 4,
+          "successResultVarId": 4,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "inverse 2x2 Inf element",
+          "resultVarId": 5,
+          "successResultVarId": 5,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "inverse 2x2 determinant overflows to Inf",
+          "resultVarId": 6,
+          "successResultVarId": 6,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "inverse 2x2 regular",
+          "resultVarId": 7,
+          "successResultVarId": 7,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "inverse 2x2 regular rotation",
+          "resultVarId": 8,
+          "successResultVarId": 8,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "inverse 3x3 singular (dependent rows)",
+          "resultVarId": 9,
+          "successResultVarId": 9,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "inverse 3x3 singular (zero column)",
+          "resultVarId": 10,
+          "successResultVarId": 10,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "inverse 3x3 NaN element",
+          "resultVarId": 11,
+          "successResultVarId": 11,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "inverse 3x3 -Inf element",
+          "resultVarId": 12,
+          "successResultVarId": 12,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "inverse 3x3 regular identity",
+          "resultVarId": 13,
+          "successResultVarId": 13,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "inverse 3x3 regular diagonal",
+          "resultVarId": 14,
+          "successResultVarId": 14,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "inverse 4x4 singular (equal rows)",
+          "resultVarId": 15,
+          "successResultVarId": 15,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "inverse 4x4 singular (zero)",
+          "resultVarId": 16,
+          "successResultVarId": 16,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "inverse 4x4 NaN element",
+          "resultVarId": 17,
+          "successResultVarId": 17,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "inverse 4x4 Inf element",
+          "resultVarId": 18,
+          "successResultVarId": 18,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "inverse 4x4 regular translation",
+          "resultVarId": 19,
+          "successResultVarId": 19,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        }
+      ]
+    }
+  ]
+}

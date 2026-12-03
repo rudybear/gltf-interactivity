@@ -135,11 +135,18 @@ export const m = {
   max: (a: F, b: F): F => map2(a, b, (x, y) => Math.max(x, y)),
   maxInt: (a: number, b: number): number => i32(Math.max(a, b)),
   clamp: (a: F, b: F, c: F): F => {
+    // Spec L759-L782: min(max(a, min(b, c)), max(b, c)); correct for b > c.
     const av = arr(a);
-    const [low, high] = broadcast(arr(b), arr(c));
-    return scalarize(av.map((item, i) => Math.max(low[i] ?? low[0], Math.min(high[i] ?? high[0], item))));
+    const [bv, cv] = broadcast(arr(b), arr(c));
+    return scalarize(
+      av.map((item, i) => {
+        const lo = bv[i] ?? bv[0];
+        const hi = cv[i] ?? cv[0];
+        return Math.min(Math.max(item, Math.min(lo, hi)), Math.max(lo, hi));
+      })
+    );
   },
-  clampInt: (a: number, b: number, c: number): number => i32(Math.max(b, Math.min(c, a))),
+  clampInt: (a: number, b: number, c: number): number => i32(Math.min(Math.max(a, Math.min(b, c)), Math.max(b, c))),
   // Spec L803: `c` has the same type as a and b; component-wise
   // out[i] = (1 - c[i]) * a[i] + c[i] * b[i]. NaN in any component
   // propagates to that output component (spec L470).

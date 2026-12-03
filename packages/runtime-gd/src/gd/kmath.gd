@@ -15,11 +15,31 @@ extends RefCounted
 const Numeric = preload("res://numeric.gd")
 
 
+# Math.hypot semantics (spec math/length, L1481-L1521): any infinite component
+# gives +Infinity even next to a NaN; otherwise any NaN gives NaN; all zeros
+# give +0; finite components are scaled by the largest magnitude so the sum of
+# squares neither overflows nor underflows.
 static func hypotN(args: Array) -> float:
+	var has_nan := false
+	var biggest := 0.0
+	for x in args:
+		if is_inf(x):
+			return INF
+		if is_nan(x):
+			has_nan = true
+		else:
+			var ax := absf(x)
+			if ax > biggest:
+				biggest = ax
+	if has_nan:
+		return NAN
+	if biggest == 0.0:
+		return 0.0
 	var sum := 0.0
 	for x in args:
-		sum += x * x
-	return sqrt(sum)
+		var r: float = x / biggest
+		sum += r * r
+	return sqrt(sum) * biggest
 
 
 static func quatNormalize(q: Array) -> Array:
@@ -114,34 +134,35 @@ static func _vlerp(a: Array, b: Array, t: float) -> Array:
 	return out
 
 
+# Spec L2226-L2275: no normalization; d < 0 flips b; d close to one -> linear
+# weights; NaN/Inf propagate.
 static func quatSlerp(a: Array, b: Array, t: float) -> Array:
-	var cos_theta: float = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]
+	var d: float = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]
 	var bx = b[0]
 	var by = b[1]
 	var bz = b[2]
 	var bw = b[3]
-	if cos_theta < 0.0:
-		cos_theta = -cos_theta
+	if d < 0.0:
+		d = -d
 		bx = -bx
 		by = -by
 		bz = -bz
 		bw = -bw
-	if cos_theta > 0.9995:
-		return quatNormalize([
-			a[0] + t * (bx - a[0]),
-			a[1] + t * (by - a[1]),
-			a[2] + t * (bz - a[2]),
-			a[3] + t * (bw - a[3]),
-		])
-	var angle: float = Numeric.safeAcos(maxf(-1.0, minf(1.0, cos_theta)))
-	var sin_theta := sin(angle)
-	var w1 := sin((1.0 - t) * angle) / sin_theta
-	var w2 := sin(t * angle) / sin_theta
+	var ka: float
+	var kb: float
+	if d > 0.9995:
+		ka = 1.0 - t
+		kb = t
+	else:
+		var omega: float = Numeric.safeAcos(d)
+		var so := sin(omega)
+		ka = sin(omega * (1.0 - t)) / so
+		kb = sin(omega * t) / so
 	return [
-		a[0] * w1 + bx * w2,
-		a[1] * w1 + by * w2,
-		a[2] * w1 + bz * w2,
-		a[3] * w1 + bw * w2,
+		a[0] * ka + bx * kb,
+		a[1] * ka + by * kb,
+		a[2] * ka + bz * kb,
+		a[3] * ka + bw * kb,
 	]
 
 
@@ -165,7 +186,7 @@ static func mat2Determinant(m: Array) -> float:
 static func mat2Invert(m: Array) -> Dictionary:
 	var det: float = mat2Determinant(m)
 	if det == 0.0 or is_nan(det) or is_inf(det):
-		return {"value": [NAN, NAN, NAN, NAN], "isValid": false}
+		return {"value": [0.0, 0.0, 0.0, 0.0], "isValid": false}  # spec L1790-L1795: all positive zeros
 	var inv := 1.0 / det
 	return {"value": [m[3] * inv, -m[1] * inv, -m[2] * inv, m[0] * inv], "isValid": true}
 
@@ -185,7 +206,7 @@ static func mat3Determinant(m: Array) -> float:
 static func mat3Invert(m: Array) -> Dictionary:
 	var det: float = mat3Determinant(m)
 	if det == 0.0 or is_nan(det) or is_inf(det):
-		return {"value": [NAN, NAN, NAN, NAN, NAN, NAN, NAN, NAN, NAN], "isValid": false}
+		return {"value": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "isValid": false}
 	var inv := 1.0 / det
 	return {
 		"value": [
@@ -288,12 +309,10 @@ static func mat4Invert(m: Array) -> Dictionary:
 	var b11 = a22 * a33 - a23 * a32
 
 	var det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06
-	# Mirrors the TS oracle's `if (!det)` exactly: rejects 0 and NaN, but NOT
-	# Infinity — asymmetric with mat2Invert/mat3Invert above (also rejecting
-	# non-finite determinants); that asymmetry lives in the TS oracle itself,
-	# not a transcription bug (see kmath.py's identical note).
-	if det == 0.0 or is_nan(det):
-		return {"value": mat4Identity(), "isValid": false}
+	# Spec L1790-L1795: zero, NaN or infinite determinant -> isValid false and an
+	# all-positive-zero matrix (same rule as mat2Invert/mat3Invert).
+	if det == 0.0 or is_nan(det) or is_inf(det):
+		return {"value": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "isValid": false}
 	det = 1.0 / det
 
 	var out := []
@@ -419,25 +438,21 @@ static func transformVec(vec: Array, mat: Array) -> Array:
 	return out
 
 
+# Spec L2039-L2073: no normalization (the axis is assumed unit); NaN/Inf propagate.
 static func quatFromAxisAngle(axis: Array, angle: float) -> Array:
-	var x = axis[0]
-	var y = axis[1]
-	var z = axis[2]
-	var len_: float = hypotN([x, y, z])
-	if len_ == 0.0:
-		len_ = 1.0
-	var half := angle / 2.0
-	var s := sin(half) / len_
-	return quatNormalize([x * s, y * s, z * s, cos(half)])
+	var half := 0.5 * angle
+	var s := sin(half)
+	return [axis[0] * s, axis[1] * s, axis[2] * s, cos(half)]
 
 
+# Spec L2074-L2113: |w| close to one -> angle 0 and an axis-aligned unit axis;
+# otherwise axis = xyz / sqrt(1 - w^2), angle = 2 * acos(w). No normalization.
 static func quatToAxisAngle(quat: Array) -> Dictionary:
-	var q: Array = quatNormalize(quat)
-	var angle: float = 2.0 * Numeric.safeAcos(maxf(-1.0, minf(1.0, q[3])))
-	var s: float = sqrt(1.0 - q[3] * q[3])
-	if s < 0.0001:
-		return {"axis": [1.0, 0.0, 0.0], "angle": angle}
-	return {"axis": [q[0] / s, q[1] / s, q[2] / s], "angle": angle}
+	var w: float = quat[3]
+	if absf(absf(w) - 1.0) < 5e-9:
+		return {"axis": [1.0, 0.0, 0.0], "angle": 0.0}
+	var s: float = sqrt(1.0 - w * w)
+	return {"axis": [quat[0] / s, quat[1] / s, quat[2] / s], "angle": 2.0 * Numeric.safeAcos(w)}
 
 
 static func normalizeVec3(a: Array) -> Array:
@@ -455,27 +470,59 @@ static func crossVec3(a: Array, b: Array) -> Array:
 	]
 
 
+# math/normalize's value output: x / length, or all positive zeros when the
+# length is zero, NaN or infinite (spec L1540).
+static func normalizeOrZero(v: Array) -> Array:
+	var len_: float = hypotN(v)
+	var out := []
+	if not (len_ > 0.0) or is_inf(len_):
+		for i in range(v.size()):
+			out.append(0.0)
+		return out
+	for x in v:
+		out.append(x / len_)
+	return out
+
+
+# A unit vector perpendicular to a (cross with the axis a is least aligned with).
+static func perpendicularUnit(a: Array) -> Array:
+	var ax := absf(a[0])
+	var ay := absf(a[1])
+	var az := absf(a[2])
+	var axis: Array
+	if ax <= ay and ax <= az:
+		axis = [1.0, 0.0, 0.0]
+	elif ay <= az:
+		axis = [0.0, 1.0, 0.0]
+	else:
+		axis = [0.0, 0.0, 1.0]
+	return normalizeOrZero(crossVec3(a, axis))
+
+
+# Spec L2114-L2159. Inputs are assumed unit and are not normalized; NaN/Inf propagate.
 static func quatFromDirections(a: Array, b: Array) -> Array:
-	var v1: Array = normalizeVec3(a)
-	var v2: Array = normalizeVec3(b)
-	var dot: float = v1[0] * v2[0] + v1[1] * v2[1] + v1[2] * v2[2]
-	if dot < -0.999999:
-		var axis: Array = [0.0, 1.0, 0.0] if absf(v1[0]) > 0.1 else [1.0, 0.0, 0.0]
-		var cross: Array = crossVec3(v1, axis)
-		return quatFromAxisAngle(cross, PI)
-	var cross2: Array = crossVec3(v1, v2)
-	return quatNormalize([cross2[0], cross2[1], cross2[2], 1.0 + dot])
+	const EPS := 1e-6  # implementation-defined "close to" threshold
+	var c: float = a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+	if c > 1.0 - EPS:
+		return [0.0, 0.0, 0.0, 1.0]
+	if c < -1.0 + EPS:
+		var p: Array = perpendicularUnit(a)
+		return [p[0], p[1], p[2], 0.0]
+	var r: Array = normalizeOrZero(crossVec3(a, b))
+	var k: float = sqrt(0.5 - 0.5 * c)
+	return [r[0] * k, r[1] * k, r[2] * k, sqrt(0.5 + 0.5 * c)]
 
 
 static func quatFromUpForward(up: Array, forward: Array) -> Array:
-	var r: Array = normalizeVec3(forward)
-	var y: Array = normalizeVec3(up)
-	var s: Array = crossVec3(y, r)
-	var s_len: float = hypotN(s)
-	if s_len < 1e-5:
-		var axis: Array = [0.0, 1.0, 0.0] if absf(r[1]) < 0.9 else [1.0, 0.0, 0.0]
-		s = crossVec3(axis, r)
-	s = normalizeVec3(s)
+	# Spec L2160-L2200: inputs are assumed unit and are not normalized.
+	var r: Array = forward
+	var y: Array = up
+	var cross: Array = crossVec3(y, r)
+	var s: Array
+	if hypotN(cross) < 1e-5:
+		s = perpendicularUnit(r)  # colinear: any unit vector perpendicular to r
+	else:
+		s = normalizeOrZero(cross)
 	var t: Array = crossVec3(r, s)
 	var m00 = s[0]
 	var m01 = t[0]
@@ -504,10 +551,13 @@ static func quatFromUpForward(up: Array, forward: Array) -> Array:
 
 
 static func quatAngleBetween(a: Array, b: Array) -> float:
-	var qa: Array = quatNormalize(a)
-	var qb: Array = quatNormalize(b)
-	var dot: float = qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3]
-	return Numeric.safeAcos(minf(1.0, absf(dot))) * 2.0
+	# Spec L2002-L2038: 2 * acos(a . b); inputs are assumed unit and are not normalized.
+	var dot: float = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]
+	if dot > 1.0 and dot < 1.0 + 1e-6:
+		dot = 1.0  # absorb rounding of unit inputs
+	if dot < -1.0 and dot > -1.0 - 1e-6:
+		dot = -1.0
+	return Numeric.safeAcos(dot) * 2.0
 
 
 static func rotate2d(v: Array, angle: float) -> Array:

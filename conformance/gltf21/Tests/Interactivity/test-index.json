@@ -47,5 +47,33 @@
       "glTF-Binary": "animation_visible_gated.glb",
       "test-Json": "animation_visible_gated.json"
     }
+  },
+  {
+    "name": "gltf21/math_clamp_edges",
+    "variants": {
+      "glTF-Binary": "math_clamp_edges.glb",
+      "test-Json": "math_clamp_edges.json"
+    }
+  },
+  {
+    "name": "gltf21/math_inverse_edges",
+    "variants": {
+      "glTF-Binary": "math_inverse_edges.glb",
+      "test-Json": "math_inverse_edges.json"
+    }
+  },
+  {
+    "name": "gltf21/math_degenerate_inputs",
+    "variants": {
+      "glTF-Binary": "math_degenerate_inputs.glb",
+      "test-Json": "math_degenerate_inputs.json"
+    }
+  },
+  {
+    "name": "gltf21/flow_default_socket",
+    "variants": {
+      "glTF-Binary": "flow_default_socket.glb",
+      "test-Json": "flow_default_socket.json"
+    }
   }
 ]

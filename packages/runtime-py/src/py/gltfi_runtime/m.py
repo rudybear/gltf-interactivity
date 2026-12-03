@@ -248,12 +248,13 @@ def clamp(a, b, c):
     for i in range(len(av)):
         lo = low[i] if i < len(low) else low[0]
         hi = high[i] if i < len(high) else high[0]
-        out.append(fmax(lo, fmin(hi, av[i])))
+        # spec L759-L782: min(max(a, min(b, c)), max(b, c)) -- correct when b > c
+        out.append(fmin(fmax(av[i], fmin(lo, hi)), fmax(lo, hi)))
     return _scalarize(out)
 
 
 def clampInt(a: int, b: int, c: int) -> int:
-    return to_int32(max(b, min(c, a)))
+    return to_int32(min(max(a, min(b, c)), max(b, c)))
 
 
 def mix(a, b, c):

@@ -328,12 +328,13 @@ static func clamp(a, b, c):
 		var lov: float = lo
 		var hiv: float = hi
 		var x: float = av[i]
-		out.append(maxf(lov, minf(hiv, x)) if not (is_nan(lov) or is_nan(hiv) or is_nan(x)) else NAN)
+		# Spec L759-L782: min(max(a, min(b, c)), max(b, c)) -- correct when b > c.
+		out.append(Numeric.fmin(Numeric.fmax(x, Numeric.fmin(lov, hiv)), Numeric.fmax(lov, hiv)))
 	return _scalarize(out)
 
 
 static func clampInt(a: int, b: int, c: int) -> int:
-	return toInt32(maxi(b, mini(c, a)))
+	return toInt32(mini(maxi(a, mini(b, c)), maxi(b, c)))
 
 
 # Spec L803: c has the same type as a and b; component-wise

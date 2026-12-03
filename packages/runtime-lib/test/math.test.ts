@@ -164,3 +164,49 @@ describe("spec-exact math ops (L803, L1485-L1547, L1652-L1748, L1884)", () => {
     expect(q[1]).toBeCloseTo(-Math.SQRT1_2);
   });
 });
+
+describe("m.clamp (spec L759-L782: min(max(a, min(b, c)), max(b, c)))", () => {
+  it("handles unordered bounds (b > c)", () => {
+    expect(m.clamp(0, 3, 1)).toBe(1);
+    expect(m.clamp(2, 3, 1)).toBe(2);
+    expect(m.clamp(5, 3, 1)).toBe(3);
+    expect(m.clampInt(-7, 3, 1)).toBe(1);
+    expect(m.clampInt(2, 3, 1)).toBe(2);
+    expect(m.clampInt(9, 3, 1)).toBe(3);
+  });
+  it("propagates NaN from every position", () => {
+    for (const args of [[NaN, 1, 3], [2, NaN, 3], [2, 1, NaN], [NaN, 3, 1], [2, 3, NaN]] as const) {
+      expect(Number.isNaN(m.clamp(...args) as number)).toBe(true);
+    }
+  });
+  it("orders signed zeros (-0 < +0)", () => {
+    expect(Object.is(m.clamp(0, -0, -0), -0)).toBe(true);
+    expect(Object.is(m.clamp(-0, 0, 0), 0)).toBe(true);
+  });
+  it("is component-wise on vectors", () => {
+    expect(m.clamp([5, 0, 2], [3, 3, 1], [1, 1, 3])).toEqual([3, 1, 2]);
+  });
+});
+
+describe("m.inverse (spec L1779-L1799)", () => {
+  const zeros = (n: number) => new Array(n).fill(0);
+  const allPositiveZero = (v: number[]) => v.every((x) => Object.is(x, 0));
+  it("returns +0 matrices and isValid=false for singular matrices", () => {
+    for (const mat of [[1, 2, 2, 4], [1, 2, 3, 2, 4, 6, 7, 8, 9], [1, 2, 3, 4, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]]) {
+      const r = m.inverse(mat);
+      expect(r.isValid).toBe(false);
+      expect(r.value).toEqual(zeros(mat.length));
+      expect(allPositiveZero(r.value)).toBe(true);
+    }
+  });
+  it("returns +0 matrices and isValid=false for NaN / infinite matrices", () => {
+    for (const mat of [[1, NaN, 0, 1], [1, 0, 0, 0, 1, 0, 0, 0, NaN], [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, NaN], [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, Infinity, 0, 0, 1]]) {
+      const r = m.inverse(mat);
+      expect(r.isValid).toBe(false);
+      expect(allPositiveZero(r.value)).toBe(true);
+    }
+  });
+  it("inverts regular matrices", () => {
+    expect(m.inverse([2, 0, 0, 4])).toMatchObject({ isValid: true, value: [0.5, -0, -0, 0.25] });
+  });
+});

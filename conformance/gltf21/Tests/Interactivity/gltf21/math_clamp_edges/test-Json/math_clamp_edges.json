@@ -1,0 +1,517 @@
+{
+  "glbFileName": "math_clamp_edges.glb",
+  "name": "gltf21/math_clamp_edges",
+  "tests": [
+    {
+      "name": "gltf21/math_clamp_edges",
+      "description": "",
+      "entryPoints": [],
+      "subTests": [
+        {
+          "name": "clamp float (5, 3, 1)",
+          "resultVarId": 0,
+          "successResultVarId": 0,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (0, 3, 1)",
+          "resultVarId": 1,
+          "successResultVarId": 1,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (2, 3, 1)",
+          "resultVarId": 2,
+          "successResultVarId": 2,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (3, 3, 1)",
+          "resultVarId": 3,
+          "successResultVarId": 3,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (1, 3, 1)",
+          "resultVarId": 4,
+          "successResultVarId": 4,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (-4, 3, 1)",
+          "resultVarId": 5,
+          "successResultVarId": 5,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (9, 3, 1)",
+          "resultVarId": 6,
+          "successResultVarId": 6,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (5, 1, 3)",
+          "resultVarId": 7,
+          "successResultVarId": 7,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (0, 1, 3)",
+          "resultVarId": 8,
+          "successResultVarId": 8,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (2, 1, 3)",
+          "resultVarId": 9,
+          "successResultVarId": 9,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (-4, 1, 3)",
+          "resultVarId": 10,
+          "successResultVarId": 10,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (1, 1, 1)",
+          "resultVarId": 11,
+          "successResultVarId": 11,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (2, 2, 2)",
+          "resultVarId": 12,
+          "successResultVarId": 12,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (NaN, 1, 3)",
+          "resultVarId": 13,
+          "successResultVarId": 13,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (2, NaN, 3)",
+          "resultVarId": 14,
+          "successResultVarId": 14,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (2, 1, NaN)",
+          "resultVarId": 15,
+          "successResultVarId": 15,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (NaN, 3, 1)",
+          "resultVarId": 16,
+          "successResultVarId": 16,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (2, NaN, 1)",
+          "resultVarId": 17,
+          "successResultVarId": 17,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (2, 3, NaN)",
+          "resultVarId": 18,
+          "successResultVarId": 18,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (NaN, NaN, NaN)",
+          "resultVarId": 19,
+          "successResultVarId": 19,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (0, NaN, NaN)",
+          "resultVarId": 20,
+          "successResultVarId": 20,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (-0, 0, 0)",
+          "resultVarId": 21,
+          "successResultVarId": 21,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (0, -0, -0)",
+          "resultVarId": 22,
+          "successResultVarId": 22,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (0, 0, -0)",
+          "resultVarId": 23,
+          "successResultVarId": 23,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (-0, -0, 0)",
+          "resultVarId": 24,
+          "successResultVarId": 24,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (0, -0, 0)",
+          "resultVarId": 25,
+          "successResultVarId": 25,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (-0, 0, -0)",
+          "resultVarId": 26,
+          "successResultVarId": 26,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (0, 0, 0)",
+          "resultVarId": 27,
+          "successResultVarId": 27,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (-0, -0, -0)",
+          "resultVarId": 28,
+          "successResultVarId": 28,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (0, -0, 1)",
+          "resultVarId": 29,
+          "successResultVarId": 29,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (-0, 1, -0)",
+          "resultVarId": 30,
+          "successResultVarId": 30,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (0, 1, -0)",
+          "resultVarId": 31,
+          "successResultVarId": 31,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (-1, 0, -0)",
+          "resultVarId": 32,
+          "successResultVarId": 32,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (1, -0, 0)",
+          "resultVarId": 33,
+          "successResultVarId": 33,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (Inf, 1, 3)",
+          "resultVarId": 34,
+          "successResultVarId": 34,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (-Inf, 3, 1)",
+          "resultVarId": 35,
+          "successResultVarId": 35,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (Inf, 3, 1)",
+          "resultVarId": 36,
+          "successResultVarId": 36,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (0, Inf, -Inf)",
+          "resultVarId": 37,
+          "successResultVarId": 37,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float (0, -Inf, Inf)",
+          "resultVarId": 38,
+          "successResultVarId": 38,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float3 ([5,0,2], [3,3,1], [1,1,3])",
+          "resultVarId": 39,
+          "successResultVarId": 39,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float3 ([NaN,2,0], [1,NaN,3], [3,1,NaN])",
+          "resultVarId": 40,
+          "successResultVarId": 40,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float2 ([0,-0], [-0,0], [0,-0])",
+          "resultVarId": 41,
+          "successResultVarId": 41,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float4 ([0,9,-2,5], [3,3,3,3], [1,1,1,1])",
+          "resultVarId": 42,
+          "successResultVarId": 42,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp float2x2 ([0,5,9,-1], [3,1,1,3], [1,3,3,1])",
+          "resultVarId": 43,
+          "successResultVarId": 43,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp int (5, 3, 1)",
+          "resultVarId": 44,
+          "successResultVarId": 44,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp int (0, 3, 1)",
+          "resultVarId": 45,
+          "successResultVarId": 45,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp int (2, 3, 1)",
+          "resultVarId": 46,
+          "successResultVarId": 46,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp int (-7, 3, 1)",
+          "resultVarId": 47,
+          "successResultVarId": 47,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp int (9, 3, 1)",
+          "resultVarId": 48,
+          "successResultVarId": 48,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp int (3, 3, 1)",
+          "resultVarId": 49,
+          "successResultVarId": 49,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp int (1, 3, 1)",
+          "resultVarId": 50,
+          "successResultVarId": 50,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp int (5, 1, 3)",
+          "resultVarId": 51,
+          "successResultVarId": 51,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp int (0, 1, 3)",
+          "resultVarId": 52,
+          "successResultVarId": 52,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp int (-9, -2, -5)",
+          "resultVarId": 53,
+          "successResultVarId": 53,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp int (0, -2, -5)",
+          "resultVarId": 54,
+          "successResultVarId": 54,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "clamp int (-3, -2, -5)",
+          "resultVarId": 55,
+          "successResultVarId": 55,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -13,14 +13,49 @@ namespace GltfiRuntime;
 
 public static class KMath
 {
+    // Math.hypot semantics (spec math/length, L1481-L1521): any infinite component
+    // gives +Infinity even next to a NaN; otherwise any NaN gives NaN; all zeros
+    // give +0; finite components are scaled by the largest magnitude so the sum
+    // of squares neither overflows nor underflows.
     public static double Hypot(params double[] args)
     {
+        bool isNaN = false;
+        double max = 0.0;
+        for (int i = 0; i < args.Length; i++)
+        {
+            double v = args[i];
+            if (double.IsInfinity(v))
+            {
+                return double.PositiveInfinity;
+            }
+            if (double.IsNaN(v))
+            {
+                isNaN = true;
+            }
+            else
+            {
+                double av = Math.Abs(v);
+                if (av > max)
+                {
+                    max = av;
+                }
+            }
+        }
+        if (isNaN)
+        {
+            return double.NaN;
+        }
+        if (max == 0.0)
+        {
+            return 0.0;
+        }
         double sum = 0.0;
         for (int i = 0; i < args.Length; i++)
         {
-            sum += args[i] * args[i];
+            double r = args[i] / max;
+            sum += r * r;
         }
-        return Math.Sqrt(sum);
+        return Math.Sqrt(sum) * max;
     }
 
     public static double[] QuatNormalize(double[] q)
@@ -128,38 +163,39 @@ public static class KMath
         return res;
     }
 
+    // Spec L2226-L2275: no normalization; d < 0 flips b; d close to one -> linear
+    // weights; NaN/Inf propagate.
     public static double[] QuatSlerp(double[] a, double[] b, double t)
     {
-        double cosTheta = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+        double d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
         double bx = b[0], by = b[1], bz = b[2], bw = b[3];
-        if (cosTheta < 0)
+        if (d < 0)
         {
-            cosTheta = -cosTheta;
+            d = -d;
             bx = -bx;
             by = -by;
             bz = -bz;
             bw = -bw;
         }
-        if (cosTheta > 0.9995)
+        double ka, kb;
+        if (d > 0.9995)
         {
-            return QuatNormalize(new double[]
-            {
-                a[0] + t * (bx - a[0]),
-                a[1] + t * (by - a[1]),
-                a[2] + t * (bz - a[2]),
-                a[3] + t * (bw - a[3]),
-            });
+            ka = 1 - t;
+            kb = t;
         }
-        double angle = Numeric.SafeAcos(Numeric.FMax(-1, Numeric.FMin(1, cosTheta)));
-        double sinTheta = Math.Sin(angle);
-        double w1 = Math.Sin((1 - t) * angle) / sinTheta;
-        double w2 = Math.Sin(t * angle) / sinTheta;
+        else
+        {
+            double omega = Numeric.SafeAcos(d);
+            double so = Math.Sin(omega);
+            ka = Math.Sin(omega * (1 - t)) / so;
+            kb = Math.Sin(omega * t) / so;
+        }
         return new double[]
         {
-            a[0] * w1 + bx * w2,
-            a[1] * w1 + by * w2,
-            a[2] * w1 + bz * w2,
-            a[3] * w1 + bw * w2,
+            a[0] * ka + bx * kb,
+            a[1] * ka + by * kb,
+            a[2] * ka + bz * kb,
+            a[3] * ka + bw * kb,
         };
     }
 
@@ -189,7 +225,8 @@ public static class KMath
         double det = Mat2Determinant(m);
         if (det == 0 || double.IsNaN(det) || double.IsInfinity(det))
         {
-            return (new double[] { double.NaN, double.NaN, double.NaN, double.NaN }, false);
+            // spec L1790-L1795: all positive zeros
+            return (new double[4], false);
         }
         double inv = 1 / det;
         return (new double[] { m[3] * inv, -m[1] * inv, -m[2] * inv, m[0] * inv }, true);
@@ -218,12 +255,7 @@ public static class KMath
         double det = Mat3Determinant(m);
         if (det == 0 || double.IsNaN(det) || double.IsInfinity(det))
         {
-            double[] nan9 = new double[9];
-            for (int i = 0; i < 9; i++)
-            {
-                nan9[i] = double.NaN;
-            }
-            return (nan9, false);
+            return (new double[9], false); // spec L1790-L1795: all positive zeros
         }
         double inv = 1 / det;
         double[] value = new double[]
@@ -308,13 +340,11 @@ public static class KMath
         double b11 = a22 * a33 - a23 * a32;
 
         double det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
-        // Mirrors the TS source's `if (!det)` exactly: rejects 0 and NaN, but NOT
-        // Infinity — asymmetric with Mat2Invert/Mat3Invert above (which also
-        // reject non-finite determinants); that asymmetry lives in the TS oracle
-        // itself, not a transcription bug.
-        if (det == 0 || double.IsNaN(det))
+        // Spec L1790-L1795: zero, NaN or infinite determinant -> isValid false and an
+        // all-positive-zero matrix (same rule as Mat2Invert/Mat3Invert).
+        if (det == 0 || double.IsNaN(det) || double.IsInfinity(det))
         {
-            return (Mat4Identity(), false);
+            return (new double[16], false);
         }
         det = 1.0 / det;
 
@@ -454,29 +484,25 @@ public static class KMath
         return o;
     }
 
+    // Spec L2039-L2073: no normalization (the axis is assumed unit); NaN/Inf propagate.
     public static double[] QuatFromAxisAngle(double[] axis, double angle)
     {
-        double x = axis[0], y = axis[1], z = axis[2];
-        double len_ = Hypot(x, y, z);
-        if (len_ == 0)
-        {
-            len_ = 1;
-        }
-        double half = angle / 2;
-        double s = Math.Sin(half) / len_;
-        return QuatNormalize(new double[] { x * s, y * s, z * s, Math.Cos(half) });
+        double half = 0.5 * angle;
+        double s = Math.Sin(half);
+        return new double[] { axis[0] * s, axis[1] * s, axis[2] * s, Math.Cos(half) };
     }
 
+    // Spec L2074-L2113: |w| close to one -> angle 0 and an axis-aligned unit axis;
+    // otherwise axis = xyz / sqrt(1 - w^2), angle = 2 * acos(w). No normalization.
     public static (double[] Axis, double Angle) QuatToAxisAngle(double[] quat)
     {
-        double[] q = QuatNormalize(quat);
-        double angle = 2 * Numeric.SafeAcos(Numeric.FMax(-1, Numeric.FMin(1, q[3])));
-        double s = Numeric.SafeSqrt(1 - q[3] * q[3]);
-        if (s < 0.0001)
+        double w = quat[3];
+        if (Math.Abs(Math.Abs(w) - 1) < 5e-9)
         {
-            return (new double[] { 1, 0, 0 }, angle);
+            return (new double[] { 1, 0, 0 }, 0.0);
         }
-        return (new double[] { q[0] / s, q[1] / s, q[2] / s }, angle);
+        double s = Numeric.SafeSqrt(1 - w * w);
+        return (new double[] { quat[0] / s, quat[1] / s, quat[2] / s }, 2 * Numeric.SafeAcos(w));
     }
 
     public static double[] NormalizeVec3(double[] a)
@@ -499,33 +525,58 @@ public static class KMath
         };
     }
 
+    // math/normalize's value output: x / length, or all positive zeros when the
+    // length is zero, NaN or infinite (spec L1540).
+    public static double[] NormalizeOrZero(double[] v)
+    {
+        double len_ = Hypot(v);
+        var o = new double[v.Length];
+        if (!(len_ > 0) || double.IsInfinity(len_))
+        {
+            return o;
+        }
+        for (int i = 0; i < v.Length; i++)
+        {
+            o[i] = v[i] / len_;
+        }
+        return o;
+    }
+
+    // A unit vector perpendicular to a (cross with the axis a is least aligned with).
+    public static double[] PerpendicularUnit(double[] a)
+    {
+        double ax = Math.Abs(a[0]), ay = Math.Abs(a[1]), az = Math.Abs(a[2]);
+        double[] axis = ax <= ay && ax <= az ? new double[] { 1, 0, 0 } : ay <= az ? new double[] { 0, 1, 0 } : new double[] { 0, 0, 1 };
+        return NormalizeOrZero(CrossVec3(a, axis));
+    }
+
+    // Spec L2114-L2159. Inputs are assumed unit and are not normalized; NaN/Inf propagate.
     public static double[] QuatFromDirections(double[] a, double[] b)
     {
-        double[] v1 = NormalizeVec3(a);
-        double[] v2 = NormalizeVec3(b);
-        double dot = v1[0] * v2[0] + v1[1] * v2[1] + v1[2] * v2[2];
-        if (dot < -0.999999)
+        const double EPS = 1e-6; // implementation-defined "close to" threshold
+        double c = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        if (c > 1 - EPS)
         {
-            double[] axis = Math.Abs(v1[0]) > 0.1 ? new double[] { 0, 1, 0 } : new double[] { 1, 0, 0 };
-            double[] cross = CrossVec3(v1, axis);
-            return QuatFromAxisAngle(cross, Math.PI);
+            return new double[] { 0, 0, 0, 1 };
         }
-        double[] cross2 = CrossVec3(v1, v2);
-        return QuatNormalize(new double[] { cross2[0], cross2[1], cross2[2], 1 + dot });
+        if (c < -1 + EPS)
+        {
+            double[] p = PerpendicularUnit(a);
+            return new double[] { p[0], p[1], p[2], 0 };
+        }
+        double[] r = NormalizeOrZero(CrossVec3(a, b));
+        double k = Numeric.SafeSqrt(0.5 - 0.5 * c);
+        return new double[] { r[0] * k, r[1] * k, r[2] * k, Numeric.SafeSqrt(0.5 + 0.5 * c) };
     }
 
     public static double[] QuatFromUpForward(double[] up, double[] forward)
     {
-        double[] r = NormalizeVec3(forward);
-        double[] y = NormalizeVec3(up);
-        double[] s = CrossVec3(y, r);
-        double sLen = Hypot(s[0], s[1], s[2]);
-        if (sLen < 1e-5)
-        {
-            double[] axis = Math.Abs(r[1]) < 0.9 ? new double[] { 0, 1, 0 } : new double[] { 1, 0, 0 };
-            s = CrossVec3(axis, r);
-        }
-        s = NormalizeVec3(s);
+        // Spec L2160-L2200: inputs are assumed unit and are not normalized.
+        double[] r = forward;
+        double[] y = up;
+        double[] cross = CrossVec3(y, r);
+        // colinear: any unit vector perpendicular to r
+        double[] s = Hypot(cross[0], cross[1], cross[2]) < 1e-5 ? PerpendicularUnit(r) : NormalizeOrZero(cross);
         double[] t = CrossVec3(r, s);
         double m00 = s[0], m01 = t[0], m02 = r[0];
         double m10 = s[1], m11 = t[1], m12 = r[1];
@@ -557,10 +608,11 @@ public static class KMath
 
     public static double QuatAngleBetween(double[] a, double[] b)
     {
-        double[] qa = QuatNormalize(a);
-        double[] qb = QuatNormalize(b);
-        double dot = qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3];
-        return Numeric.SafeAcos(Numeric.FMin(1, Math.Abs(dot))) * 2;
+        // Spec L2002-L2038: 2 * acos(a . b); inputs are assumed unit and are not normalized.
+        double dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+        if (dot > 1 && dot < 1 + 1e-6) dot = 1; // absorb rounding of unit inputs
+        if (dot < -1 && dot > -1 - 1e-6) dot = -1;
+        return 2 * Numeric.SafeAcos(dot);
     }
 
     public static double[] Rotate2D(double[] v, double angle)

@@ -5,13 +5,33 @@
 -- index below is the TS source's index + 1. Column-major, same as the TS
 -- source.
 
+-- Math.hypot semantics (spec math/length, L1481-L1521): any infinite component
+-- gives +Infinity even next to a NaN; otherwise any NaN gives NaN; all zeros
+-- give +0; finite components are scaled by the largest magnitude so the sum of
+-- squares neither overflows nor underflows.
 function kmath_hypot(...)
   local args = { ... }
-  local sum = 0
-  for _, v in ipairs(args) do
-    sum = sum + v * v
+  local n = select("#", ...)
+  local isNaN = false
+  local max = 0
+  for i = 1, n do
+    local v = args[i]
+    if v == math.huge or v == -math.huge then return math.huge end
+    if v ~= v then
+      isNaN = true
+    else
+      local av = math.abs(v)
+      if av > max then max = av end
+    end
   end
-  return math.sqrt(sum)
+  if isNaN then return 0 / 0 end
+  if max == 0 then return 0.0 end
+  local sum = 0
+  for i = 1, n do
+    local r = args[i] / max
+    sum = sum + r * r
+  end
+  return math.sqrt(sum) * max
 end
 
 function kmath_quatNormalize(q)
@@ -79,30 +99,30 @@ function kmath_vectorSlerp(a, b, t)
   return out
 end
 
+-- Spec L2226-L2275: no normalization; d < 0 flips b; d close to one -> linear
+-- weights; NaN/Inf propagate.
 function kmath_quatSlerp(a, b, t)
-  local cosTheta = a[1] * b[1] + a[2] * b[2] + a[3] * b[3] + a[4] * b[4]
+  local d = a[1] * b[1] + a[2] * b[2] + a[3] * b[3] + a[4] * b[4]
   local bx, by, bz, bw = b[1], b[2], b[3], b[4]
-  if cosTheta < 0 then
-    cosTheta = -cosTheta
+  if d < 0 then
+    d = -d
     bx, by, bz, bw = -bx, -by, -bz, -bw
   end
-  if cosTheta > 0.9995 then
-    return kmath_quatNormalize({
-      a[1] + t * (bx - a[1]),
-      a[2] + t * (by - a[2]),
-      a[3] + t * (bz - a[3]),
-      a[4] + t * (bw - a[4])
-    })
+  local ka, kb
+  if d > 0.9995 then
+    ka = 1 - t
+    kb = t
+  else
+    local omega = math.acos(d)
+    local so = math.sin(omega)
+    ka = math.sin(omega * (1 - t)) / so
+    kb = math.sin(omega * t) / so
   end
-  local angle = math.acos(math.max(-1, math.min(1, cosTheta)))
-  local sinTheta = math.sin(angle)
-  local w1 = math.sin((1 - t) * angle) / sinTheta
-  local w2 = math.sin(t * angle) / sinTheta
   return {
-    a[1] * w1 + bx * w2,
-    a[2] * w1 + by * w2,
-    a[3] * w1 + bz * w2,
-    a[4] * w1 + bw * w2
+    a[1] * ka + bx * kb,
+    a[2] * ka + by * kb,
+    a[3] * ka + bz * kb,
+    a[4] * ka + bw * kb
   }
 end
 
@@ -126,7 +146,7 @@ end
 function kmath_mat2Invert(m)
   local det = kmath_mat2Determinant(m)
   if det == 0 or det ~= det or det == math.huge or det == -math.huge then
-    return { 0 / 0, 0 / 0, 0 / 0, 0 / 0 }, false
+    return { 0, 0, 0, 0 }, false -- spec L1790-L1795: all positive zeros
   end
   local inv = 1 / det
   return { m[4] * inv, -m[2] * inv, -m[3] * inv, m[1] * inv }, true
@@ -154,7 +174,7 @@ end
 function kmath_mat3Invert(m)
   local det = kmath_mat3Determinant(m)
   if det == 0 or det ~= det or det == math.huge or det == -math.huge then
-    return { 0 / 0, 0 / 0, 0 / 0, 0 / 0, 0 / 0, 0 / 0, 0 / 0, 0 / 0, 0 / 0 }, false
+    return { 0, 0, 0, 0, 0, 0, 0, 0, 0 }, false
   end
   local inv = 1 / det
   return {
@@ -236,12 +256,10 @@ function kmath_mat4Invert(m)
   local b11 = a22 * a33 - a23 * a32
 
   local det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06
-  -- Mirrors the TS source's `if (!det)` exactly: rejects 0 and NaN, but NOT
-  -- Infinity (deliberately less strict than mat2Invert/mat3Invert's own
-  -- `!det || !Number.isFinite(det)` checks above — this asymmetry is in the
-  -- TS oracle itself, not a port bug).
-  if det == 0 or det ~= det then
-    return kmath_mat4Identity(), false
+  -- Spec L1790-L1795: zero, NaN or infinite determinant -> isValid false and
+  -- an all-positive-zero matrix (same rule as mat2Invert/mat3Invert).
+  if det == 0 or det ~= det or det == math.huge or det == -math.huge then
+    return { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, false
   end
   det = 1.0 / det
 
@@ -358,23 +376,22 @@ function kmath_transformVec(vec, mat)
   return out
 end
 
+-- Spec L2039-L2073: no normalization (the axis is assumed unit); NaN/Inf propagate.
 function kmath_quatFromAxisAngle(axis, angle)
-  local x, y, z = axis[1], axis[2], axis[3]
-  local len = kmath_hypot(x, y, z)
-  if len == 0 then len = 1 end
-  local half = angle / 2
-  local s = math.sin(half) / len
-  return kmath_quatNormalize({ x * s, y * s, z * s, math.cos(half) })
+  local half = 0.5 * angle
+  local s = math.sin(half)
+  return { axis[1] * s, axis[2] * s, axis[3] * s, math.cos(half) }
 end
 
+-- Spec L2074-L2113: |w| close to one -> angle 0 and an axis-aligned unit axis;
+-- otherwise axis = xyz / sqrt(1 - w^2), angle = 2 * acos(w). No normalization.
 function kmath_quatToAxisAngle(quat)
-  local q = kmath_quatNormalize(quat)
-  local angle = 2 * math.acos(math.max(-1, math.min(1, q[4])))
-  local s = math.sqrt(1 - q[4] * q[4])
-  if s < 0.0001 then
-    return { 1, 0, 0 }, angle
+  local w = quat[4]
+  if math.abs(math.abs(w) - 1) < 5e-9 then
+    return { 1, 0, 0 }, 0.0
   end
-  return { q[1] / s, q[2] / s, q[3] / s }, angle
+  local s = math.sqrt(1 - w * w)
+  return { quat[1] / s, quat[2] / s, quat[3] / s }, 2 * math.acos(w)
 end
 
 function kmath_normalizeVec3(a)
@@ -391,29 +408,55 @@ function kmath_crossVec3(a, b)
   }
 end
 
-function kmath_quatFromDirections(a, b)
-  local v1 = kmath_normalizeVec3(a)
-  local v2 = kmath_normalizeVec3(b)
-  local dot = v1[1] * v2[1] + v1[2] * v2[2] + v1[3] * v2[3]
-  if dot < -0.999999 then
-    local axis = (math.abs(v1[1]) > 0.1) and { 0, 1, 0 } or { 1, 0, 0 }
-    local cross = kmath_crossVec3(v1, axis)
-    return kmath_quatFromAxisAngle(cross, math.pi)
+-- math/normalize's value output: x / length, or all positive zeros when the
+-- length is zero, NaN or infinite (spec L1540).
+function kmath_normalizeOrZero(v)
+  local len = kmath_hypot(table.unpack(v))
+  if not (len > 0) or len == math.huge then
+    local out = {}
+    for i = 1, #v do out[i] = 0 end
+    return out
   end
-  local cross = kmath_crossVec3(v1, v2)
-  return kmath_quatNormalize({ cross[1], cross[2], cross[3], 1 + dot })
+  local out = {}
+  for i = 1, #v do out[i] = v[i] / len end
+  return out
+end
+
+-- A unit vector perpendicular to a (cross with the axis a is least aligned with).
+function kmath_perpendicularUnit(a)
+  local ax, ay, az = math.abs(a[1]), math.abs(a[2]), math.abs(a[3])
+  local axis
+  if ax <= ay and ax <= az then axis = { 1, 0, 0 } elseif ay <= az then axis = { 0, 1, 0 } else axis = { 0, 0, 1 } end
+  return kmath_normalizeOrZero(kmath_crossVec3(a, axis))
+end
+
+-- Spec L2114-L2159. Inputs are assumed unit and are not normalized; NaN/Inf propagate.
+function kmath_quatFromDirections(a, b)
+  local EPS = 1e-6 -- implementation-defined "close to" threshold
+  local c = a[1] * b[1] + a[2] * b[2] + a[3] * b[3]
+  if c > 1 - EPS then
+    return { 0, 0, 0, 1 }
+  end
+  if c < -1 + EPS then
+    local p = kmath_perpendicularUnit(a)
+    return { p[1], p[2], p[3], 0 }
+  end
+  local r = kmath_normalizeOrZero(kmath_crossVec3(a, b))
+  local k = math.sqrt(0.5 - 0.5 * c)
+  return { r[1] * k, r[2] * k, r[3] * k, math.sqrt(0.5 + 0.5 * c) }
 end
 
 function kmath_quatFromUpForward(up, forward)
-  local r = kmath_normalizeVec3(forward)
-  local y = kmath_normalizeVec3(up)
-  local s = kmath_crossVec3(y, r)
-  local sLen = kmath_hypot(s[1], s[2], s[3])
-  if sLen < 1e-5 then
-    local axis = (math.abs(r[2]) < 0.9) and { 0, 1, 0 } or { 1, 0, 0 }
-    s = kmath_crossVec3(axis, r)
+  -- Spec L2160-L2200: inputs are assumed unit and are not normalized.
+  local r = forward
+  local y = up
+  local cross = kmath_crossVec3(y, r)
+  local s
+  if kmath_hypot(cross[1], cross[2], cross[3]) < 1e-5 then
+    s = kmath_perpendicularUnit(r) -- colinear: any unit vector perpendicular to r
+  else
+    s = kmath_normalizeOrZero(cross)
   end
-  s = kmath_normalizeVec3(s)
   local t = kmath_crossVec3(r, s)
   local m00, m01, m02 = s[1], t[1], r[1]
   local m10, m11, m12 = s[2], t[2], r[2]
@@ -437,10 +480,11 @@ function kmath_quatFromUpForward(up, forward)
 end
 
 function kmath_quatAngleBetween(a, b)
-  local qa = kmath_quatNormalize(a)
-  local qb = kmath_quatNormalize(b)
-  local dot = qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3] + qa[4] * qb[4]
-  return math.acos(math.min(1, math.abs(dot))) * 2
+  -- Spec L2002-L2038: 2 * acos(a . b); inputs are assumed unit and are not normalized.
+  local dot = a[1] * b[1] + a[2] * b[2] + a[3] * b[3] + a[4] * b[4]
+  if dot > 1 and dot < 1 + 1e-6 then dot = 1 end -- absorb rounding of unit inputs
+  if dot < -1 and dot > -1 - 1e-6 then dot = -1 end
+  return 2 * math.acos(dot)
 end
 
 function kmath_rotate2D(v, angle)

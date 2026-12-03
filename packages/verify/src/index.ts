@@ -126,6 +126,7 @@ function stableDataKey(data: ReadonlyArray<number | boolean | string>): string {
         if (Number.isNaN(v)) return "NaN";
         if (v === Infinity) return "Inf";
         if (v === -Infinity) return "-Inf";
+        if (Object.is(v, -0)) return "-0"; // JSON.stringify(-0) is "0": keep the sign in the key
         return v;
       }
       return v;

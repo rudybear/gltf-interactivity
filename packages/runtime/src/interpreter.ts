@@ -257,6 +257,13 @@ export function resolveGraph(gltf: any): Graph {
 // declarations/nodes array. Everything downstream indexes these unchecked, so
 // the entry points (createRuntime, InteractivityRuntime) call this once and
 // work on the result. Returns a NEW shallow copy; the input is never mutated.
+function normalizeFlowSockets(flows: GraphNode["flows"]): GraphNode["flows"] {
+  if (!flows || Object.values(flows).every((f) => typeof f.socket === "string")) {
+    return flows;
+  }
+  return Object.fromEntries(Object.entries(flows).map(([key, f]) => [key, { ...f, socket: f.socket ?? "in" }]));
+}
+
 export function normalizeGraph(graph: Partial<Graph>): Graph {
   // Spec "Declarations": an operation the implementation does not support
   // (including one declared under an unsupported extension, even if it reuses
@@ -269,7 +276,14 @@ export function normalizeGraph(graph: Partial<Graph>): Graph {
   // configuration; resolve that once here so no op reader re-validates.
   const nodes = (graph.nodes ?? []).map((node) => {
     const configuration = normalizeConfiguration(declarations[node.declaration]?.op ?? "", node.configuration);
-    return configuration === node.configuration ? node : { ...node, configuration: configuration as GraphNode["configuration"] };
+    // Spec "Flows" (Specification.adoc L5397): an omitted `socket` on a flow
+    // link targets the default input flow socket "in". Resolve it once here so
+    // no activation path (immediate, queued or deferred) sees `undefined`.
+    const flows = normalizeFlowSockets(node.flows);
+    if (configuration === node.configuration && flows === node.flows) {
+      return node;
+    }
+    return { ...node, configuration: configuration as GraphNode["configuration"], flows };
   });
   return {
     ...graph,
@@ -630,10 +644,13 @@ function evaluateValue(runtime: RuntimeGraph, nodeId: number, socket: string, st
       const aNum = valueToNumberArray(a);
       const bNum = valueToNumberArray(b);
       const cNum = valueToNumberArray(c);
-      const [low, high] = broadcast(bNum, cNum);
-      // Per spec: clamp(a, b, c) = max(b, min(c, a)) — the lower bound wins
-      // when b > c, so apply min with c first, then max with b.
-      const out = aNum.map((item, index) => Math.max(low[index] ?? low[0], Math.min(high[index] ?? high[0], item)));
+      const [bb, cc] = broadcast(bNum, cNum);
+      // Spec L759-L782: min(max(a, min(b, c)), max(b, c)) -- correct when b > c.
+      const out = aNum.map((item, index) => {
+        const lo = bb[index] ?? bb[0];
+        const hi = cc[index] ?? cc[0];
+        return Math.min(Math.max(item, Math.min(lo, hi)), Math.max(lo, hi));
+      });
       result = a.type === "int" ? intValue(out) : floatValue(out);
       break;
     }
@@ -2137,7 +2154,8 @@ function flowCont(runtime: RuntimeGraph, flow: NodeRef | undefined): FlowCont | 
   return flow ? () => executeFlow(runtime, flow.node, flow.socket) : undefined;
 }
 
-function executeNodeFlow(runtime: RuntimeGraph, nodeId: number, socket: string, queue: Array<{ nodeId: number; socket: string }>) {
+function executeNodeFlow(runtime: RuntimeGraph, nodeId: number, socket: string | undefined, queue: Array<{ nodeId: number; socket: string }>) {
+  socket ??= "in"; // belt and braces: queued continuations carry the link's `socket`, which may be omitted
   runtime.nodeOutputs.clear();
   if (runtime.trace) {
     runtime.trace.push(nodeId);

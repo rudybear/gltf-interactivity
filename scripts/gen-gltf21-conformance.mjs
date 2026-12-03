@@ -411,6 +411,442 @@ function fixAnimationFlows(graphObj) {
 }
 
 // ---------------------------------------------------------------------------
+// Spec edge-case graphs: math (clamp, inverse, degenerate inputs) and omitted
+// default flow sockets. Operands are plain numbers or the strings "NaN",
+// "Inf", "-Inf", "-0" (JSON has no literal for those; they are built with
+// math/NaN, math/Inf and math/neg). Expected values are written by hand from
+// the KHR_interactivity text (Specification.adoc @895b1e2) or evaluated with
+// the spec's own formula using JS Math.min/Math.max (NaN-propagating, -0 < +0
+// -- the semantics the spec defines for math/min and math/max).
+// ---------------------------------------------------------------------------
+const SHAPES = {
+  float: { n: 1 },
+  float2: { n: 2, comb: "math/combine2", ext: "math/extract2" },
+  float3: { n: 3, comb: "math/combine3", ext: "math/extract3" },
+  float4: { n: 4, comb: "math/combine4", ext: "math/extract4" },
+  float2x2: { n: 4, comb: "math/combine2x2", ext: "math/extract2x2" },
+  float3x3: { n: 9, comb: "math/combine3x3", ext: "math/extract3x3" },
+  float4x4: { n: 16, comb: "math/combine4x4", ext: "math/extract4x4" }
+};
+const LETTERS = "abcdefghijklmnop".split("");
+const dec = (v) => (v === "NaN" ? NaN : v === "Inf" ? Infinity : v === "-Inf" ? -Infinity : v === "-0" ? -0 : v === "+0" ? 0 : v);
+// Marks an expected zero as sign-exact ("+0" / "-0"); a plain numeric 0 is compared with a tolerance.
+const S = (x) => (Object.is(x, -0) ? "-0" : x === 0 ? "+0" : x);
+const show = (v) => (Array.isArray(v) ? `[${v.map(show).join(",")}]` : String(v));
+
+function operand(g, v) {
+  if (v === "NaN") return g.out(g.node("math/NaN"));
+  if (v === "Inf") return g.out(g.node("math/Inf"));
+  if (v === "-Inf") return g.out(g.node("math/neg", { values: { a: operand(g, "Inf") } }));
+  if (v === "-0") return g.out(g.node("math/neg", { values: { a: g.lit("float", 0) } }));
+  return g.lit("float", v);
+}
+// A value of `sig` from a number / special string (float, int, bool) or a component array (floatN, floatNxN).
+function val(g, sig, x) {
+  if (sig === "int" || sig === "bool") return g.lit(sig, x);
+  if (sig === "float") return operand(g, x);
+  const sh = SHAPES[sig];
+  return g.out(g.node(sh.comb, { values: Object.fromEntries(x.map((c, i) => [LETTERS[i], operand(g, c)])) }));
+}
+// op node -> output socket ref
+function call(g, op, values, socket = "value", config) {
+  return g.out(g.node(op, { values, ...(config ? { config } : {}) }), socket);
+}
+// bool expression: float `ref` equals `expected` under the spec's rules. NaN must be NaN, the infinities
+// are exact, "+0"/"-0" are sign-exact zeros; any other number (including a plain 0) matches within 1e-4.
+function expectFloat(g, ref, expected) {
+  if (typeof expected === "string" && /^[+-]0$/.test(expected)) {
+    const inv = call(g, "math/div", { a: g.lit("float", 1), b: ref });
+    return g.and([g.bin("math/eq", ref, g.lit("float", 0)), g.bin("math/eq", inv, operand(g, expected === "-0" ? "-Inf" : "Inf"))]);
+  }
+  const e = dec(expected);
+  if (typeof e === "number" && Number.isNaN(e)) return call(g, "math/isNaN", { a: ref });
+  if (e === Infinity || e === -Infinity) return g.bin("math/eq", ref, operand(g, e > 0 ? "Inf" : "-Inf"));
+  return g.near(ref, e);
+}
+// bool expression: `ref` of `sig` matches `expected`; a component may be null (not checked)
+function expectVal(g, sig, ref, expected) {
+  if (sig === "float") return expectFloat(g, ref, expected);
+  if (sig === "int") return g.bin("math/eq", ref, g.lit("int", expected));
+  if (sig === "bool") return g.bin("math/eq", ref, g.lit("bool", expected));
+  const ext = g.node(SHAPES[sig].ext, { values: { a: ref } });
+  return g.and(expected.map((e, i) => (e === null ? g.lit("bool", true) : expectFloat(g, g.out(ext, String(i)), e))));
+}
+
+// A float `fn(a,b,c)` expression over the spec formula, evaluated in JS (Math.min/max: NaN-propagating, -0 < +0).
+const specClamp = (a, b, c) => Math.min(Math.max(a, Math.min(b, c)), Math.max(b, c));
+
+function clampGraph() {
+  return makeGraph((g) => {
+    const triples = [
+      [5, 3, 1], [0, 3, 1], [2, 3, 1], [3, 3, 1], [1, 3, 1], [-4, 3, 1], [9, 3, 1], // b > c
+      [5, 1, 3], [0, 1, 3], [2, 1, 3], [-4, 1, 3], [1, 1, 1], [2, 2, 2],           // b <= c
+      ["NaN", 1, 3], [2, "NaN", 3], [2, 1, "NaN"], ["NaN", 3, 1], [2, "NaN", 1], [2, 3, "NaN"], // NaN in each position
+      ["NaN", "NaN", "NaN"], [0, "NaN", "NaN"],
+      ["-0", 0, 0], [0, "-0", "-0"], [0, 0, "-0"], ["-0", "-0", 0], [0, "-0", 0], ["-0", 0, "-0"], [0, 0, 0],
+      ["-0", "-0", "-0"], [0, "-0", 1], ["-0", 1, "-0"], [0, 1, "-0"], [-1, 0, "-0"], [1, "-0", 0],
+      ["Inf", 1, 3], ["-Inf", 3, 1], ["Inf", 3, 1], [0, "Inf", "-Inf"], [0, "-Inf", "Inf"]
+    ];
+    for (const [a, b, c] of triples) {
+      const exp = specClamp(dec(a), dec(b), dec(c));
+      const ref = call(g, "math/clamp", { a: val(g, "float", a), b: val(g, "float", b), c: val(g, "float", c) });
+      g.pass(`clamp float (${show(a)}, ${show(b)}, ${show(c)})`, expectFloat(g, ref, S(exp)));
+    }
+    const vecCases = [
+      ["float3", [[5, 0, 2], [3, 3, 1], [1, 1, 3]]],
+      ["float3", [["NaN", 2, 0], [1, "NaN", 3], [3, 1, "NaN"]]],
+      ["float2", [[0, "-0"], ["-0", 0], [0, "-0"]]],
+      ["float4", [[0, 9, -2, 5], [3, 3, 3, 3], [1, 1, 1, 1]]],
+      ["float2x2", [[0, 5, 9, -1], [3, 1, 1, 3], [1, 3, 3, 1]]]
+    ];
+    for (const [sig, [a, b, c]] of vecCases) {
+      const exp = a.map((x, i) => S(specClamp(dec(x), dec(b[i]), dec(c[i]))));
+      const ref = call(g, "math/clamp", { a: val(g, sig, a), b: val(g, sig, b), c: val(g, sig, c) });
+      g.pass(`clamp ${sig} (${show(a)}, ${show(b)}, ${show(c)})`, expectVal(g, sig, ref, exp));
+    }
+    const ints = [[5, 3, 1], [0, 3, 1], [2, 3, 1], [-7, 3, 1], [9, 3, 1], [3, 3, 1], [1, 3, 1], [5, 1, 3], [0, 1, 3], [-9, -2, -5], [0, -2, -5], [-3, -2, -5]];
+    for (const [a, b, c] of ints) {
+      const exp = Math.min(Math.max(a, Math.min(b, c)), Math.max(b, c));
+      g.pass(`clamp int (${a}, ${b}, ${c})`, expectVal(g, "int", call(g, "math/clamp", { a: g.lit("int", a), b: g.lit("int", b), c: g.lit("int", c) }), exp));
+    }
+  });
+}
+
+function inverseGraph() {
+  return makeGraph((g) => {
+    const Z = (n) => Array(n).fill(0);
+    const cases = [
+      // [name, sig, matrix, validExpected, inverse (null = all +0)]
+      ["2x2 singular", "float2x2", [1, 2, 2, 4], false],
+      ["2x2 zero", "float2x2", [0, 0, 0, 0], false],
+      ["2x2 negative-zero", "float2x2", ["-0", "-0", "-0", "-0"], false],
+      ["2x2 NaN element", "float2x2", [1, "NaN", 0, 1], false],
+      ["2x2 all NaN", "float2x2", ["NaN", "NaN", "NaN", "NaN"], false],
+      ["2x2 Inf element", "float2x2", [1, "Inf", 0, 1], false],
+      ["2x2 determinant overflows to Inf", "float2x2", [1e200, 0, 0, 1e200], false],
+      ["2x2 regular", "float2x2", [2, 0, 0, 4], true, [0.5, 0, 0, 0.25]],
+      ["2x2 regular rotation", "float2x2", [0, 1, -1, 0], true, [0, -1, 1, 0]],
+      ["3x3 singular (dependent rows)", "float3x3", [1, 2, 3, 2, 4, 6, 7, 8, 9], false],
+      ["3x3 singular (zero column)", "float3x3", [1, 0, 0, 0, 0, 0, 0, 0, 1], false],
+      ["3x3 NaN element", "float3x3", [1, 0, 0, 0, 1, 0, 0, 0, "NaN"], false],
+      ["3x3 -Inf element", "float3x3", [1, 0, 0, 0, "-Inf", 0, 0, 0, 1], false],
+      ["3x3 regular identity", "float3x3", [1, 0, 0, 0, 1, 0, 0, 0, 1], true, [1, 0, 0, 0, 1, 0, 0, 0, 1]],
+      ["3x3 regular diagonal", "float3x3", [2, 0, 0, 0, 4, 0, 0, 0, 5], true, [0.5, 0, 0, 0, 0.25, 0, 0, 0, 0.2]],
+      ["4x4 singular (equal rows)", "float4x4", [1, 2, 3, 4, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], false],
+      ["4x4 singular (zero)", "float4x4", Z(16), false],
+      ["4x4 NaN element", "float4x4", [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, "NaN"], false],
+      ["4x4 Inf element", "float4x4", [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, "Inf", 0, 0, 1], false],
+      ["4x4 regular translation", "float4x4", [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 3, 4, 5, 1], true, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -3, -4, -5, 1]]
+    ];
+    for (const [name, sig, m, valid, inv] of cases) {
+      const node = g.node("math/inverse", { values: { a: val(g, sig, m) } });
+      const parts = [valid ? g.out(node, "isValid") : g.not(g.out(node, "isValid"))];
+      // an invalid inverse is the all-(positive)-zero matrix of the same type
+      parts.push(expectVal(g, sig, g.out(node, "value"), inv ?? Z(SHAPES[sig].n).map(() => "+0")));
+      g.pass(`inverse ${name}`, g.and(parts));
+    }
+  });
+}
+
+const sqh = Math.SQRT1_2;
+// Degenerate / special-value inputs of the remaining math ops whose spec text pins the result.
+function degenerateGraph() {
+  return makeGraph((g) => {
+    const t = (name, expr) => g.pass(name, expr);
+    // --- min / max: NaN-propagating, -0 < +0 ---
+    for (const [op, f] of [["math/min", Math.min], ["math/max", Math.max]]) {
+      for (const [a, b] of [[0, "-0"], ["-0", 0], ["-0", "-0"], [0, 0], ["NaN", 1], [1, "NaN"], ["NaN", "NaN"], ["Inf", "-Inf"], [2, 1]]) {
+        t(`${op} (${show(a)}, ${show(b)})`, expectFloat(g, call(g, op, { a: val(g, "float", a), b: val(g, "float", b) }), S(f(dec(a), dec(b)))));
+      }
+    }
+    // --- sign / round / saturate / abs of special values ---
+    for (const [op, f, xs] of [
+      ["math/sign", Math.sign, ["-0", 0, "NaN", "Inf", "-Inf", -3, 2]],
+      ["math/abs", Math.abs, ["-0", "NaN", "-Inf", -3]],
+      ["math/saturate", (x) => Math.min(Math.max(x, 0), 1), ["-0", "NaN", "Inf", "-Inf", 0.25, 2, -2]],
+      ["math/round", (x) => Math.sign(x) * Math.round(Math.abs(x)), [2.5, -2.5, 0.5, -0.5, "-0", "NaN", "Inf", 1.4]]
+    ]) {
+      for (const x of xs) t(`${op} (${show(x)})`, expectFloat(g, call(g, op, { a: val(g, "float", x) }), S(f(dec(x)))));
+    }
+    // --- smoothStep: t = saturate((c - min(a, b)) / |b - a|); unordered edges, a == b, NaN ---
+    const sstep = (a, b, c) => {
+      const x = (c - Math.min(a, b)) / Math.abs(b - a);
+      const tt = Math.min(Math.max(x, 0), 1);
+      return tt * tt * (3 - 2 * tt);
+    };
+    for (const [a, b, c] of [[0, 1, 0.25], [1, 0, 0.25], [1, 0, 0.75], [1, 0, 2], [1, 0, -1], [3, 1, 2], [2, 2, 3], [2, 2, 1], [2, 2, 2], ["NaN", 1, 0.5], [0, "NaN", 0.5], [0, 1, "NaN"], [0, "Inf", 1], [0, 1, "Inf"], [0, 1, "-Inf"]]) {
+      t(`smoothStep (${show(a)}, ${show(b)}, ${show(c)})`, expectFloat(g, call(g, "math/smoothStep", { a: val(g, "float", a), b: val(g, "float", b), c: val(g, "float", c) }), sstep(dec(a), dec(b), dec(c))));
+    }
+    t("smoothStep float3 unordered edges", expectVal(g, "float3", call(g, "math/smoothStep", { a: val(g, "float3", [1, 0, 2]), b: val(g, "float3", [0, 1, 2]), c: val(g, "float3", [0.25, 0.75, 2]) }), [sstep(1, 0, 0.25), sstep(0, 1, 0.75), "NaN"]));
+    // --- mix: (1 - c) * a + c * b, unclamped, NaN/Inf propagate ---
+    for (const [a, b, c] of [[0, 1, 0.5], [0, 1, 2], [0, 1, -1], [1, "Inf", 0], ["NaN", 1, 0.5], [1, 2, "NaN"], [1, "Inf", 1], ["Inf", "-Inf", 0.5]]) {
+      const exp = (1 - dec(c)) * dec(a) + dec(c) * dec(b);
+      t(`mix (${show(a)}, ${show(b)}, ${show(c)})`, expectFloat(g, call(g, "math/mix", { a: val(g, "float", a), b: val(g, "float", b), c: val(g, "float", c) }), exp));
+    }
+    // --- length: Inf wins over NaN; all-zero is +0 ---
+    for (const [v, sig, exp] of [
+      [["NaN", "Inf"], "float2", "Inf"], [["-Inf", "NaN", 1], "float3", "Inf"], [["NaN", 1], "float2", "NaN"], [["-0", "-0"], "float2", "+0"],
+      [[3, 4], "float2", 5], [[1, 2, 2], "float3", 3], [["-0", 0, "-0", 0], "float4", "+0"]
+    ]) t(`length ${sig} ${show(v)}`, expectFloat(g, call(g, "math/length", { a: val(g, sig, v) }), exp));
+    t("length float -3", expectFloat(g, call(g, "math/length", { a: val(g, "float", -3) }), 3));
+    // --- normalize: zero / NaN / infinite length => all +0 and isValid=false ---
+    const normCases = [
+      ["zero float3", "float3", [0, 0, 0], false], ["negative zero float3", "float3", ["-0", "-0", "-0"], false],
+      ["NaN float3", "float3", [1, "NaN", 0], false], ["NaN with Inf float3", "float3", ["NaN", "Inf", 0], false],
+      ["Inf float2", "float2", ["Inf", 1], false], ["-Inf float4", "float4", [0, 0, "-Inf", 1], false],
+      ["zero float", "float", 0, false], ["NaN float", "float", "NaN", false],
+      ["unit float3", "float3", [3, 0, 4], true, [0.6, 0, 0.8]], ["float2", "float2", [0, -2], true, [0, -1]], ["float", "float", -5, true, -1],
+      ["float4", "float4", [0, 0, 0, 3], true, [0, 0, 0, 1]]
+    ];
+    for (const [name, sig, v, valid, exp] of normCases) {
+      const node = g.node("math/normalize", { values: { a: val(g, sig, v) } });
+      const zeros = sig === "float" ? "+0" : Array(SHAPES[sig].n).fill("+0");
+      t(`normalize ${name}`, g.and([valid ? g.out(node, "isValid") : g.not(g.out(node, "isValid")), expectVal(g, sig, g.out(node), exp ?? zeros)]));
+    }
+    // --- quatFromDirections ---
+    const qfd = (a, b) => g.node("math/quatFromDirections", { values: { a: val(g, "float3", a), b: val(g, "float3", b) } });
+    const ext4 = (n) => g.node("math/extract4", { values: { a: g.out(n) } });
+    {
+      const n = qfd([1, 0, 0], [1, 0, 0]); // parallel => identity (0,0,0,+-1)
+      const e = ext4(n);
+      t("quatFromDirections parallel is identity", g.and([expectFloat(g, g.out(e, "0"), 0), expectFloat(g, g.out(e, "1"), 0), expectFloat(g, g.out(e, "2"), 0), g.near(call(g, "math/abs", { a: g.out(e, "3") }), 1)]));
+    }
+    for (const [name, a] of [["x", [1, 0, 0]], ["y", [0, 1, 0]], ["z", [0, 0, 1]], ["diagonal", [sqh, sqh, 0]]]) {
+      const n = qfd(a, a.map((x) => -x)); // antiparallel => w = 0, xyz unit and perpendicular to a
+      const e = ext4(n);
+      const xyz = call(g, "math/combine3", { a: g.out(e, "0"), b: g.out(e, "1"), c: g.out(e, "2") });
+      t(`quatFromDirections antiparallel ${name}`, g.and([
+        expectFloat(g, g.out(e, "3"), 0),
+        g.near(call(g, "math/length", { a: xyz }), 1),
+        g.near(call(g, "math/dot", { a: xyz, b: val(g, "float3", a) }), 0)
+      ]));
+    }
+    t("quatFromDirections x to y", expectVal(g, "float4", g.out(qfd([1, 0, 0], [0, 1, 0])), [0, 0, sqh, sqh]));
+    t("quatFromDirections NaN input", expectVal(g, "float4", g.out(qfd([1, "NaN", 0], [0, 1, 0])), ["NaN", "NaN", "NaN", "NaN"]));
+    // --- quatToAxisAngle ---
+    const qta = (q) => g.node("math/quatToAxisAngle", { values: { a: val(g, "float4", q) } });
+    for (const [name, q] of [["identity", [0, 0, 0, 1]], ["w=-1", [0, 0, 0, -1]], ["w=-1 with tiny xyz", [1e-7, 0, 0, -1]]]) {
+      const n = qta(q); // |w| close to one => angle 0, axis an axis-aligned unit vector
+      const ax = g.node("math/extract3", { values: { a: g.out(n, "axis") } });
+      const axisAligned = [0, 1, 2].map((i) => {
+        const x = g.out(ax, String(i));
+        return g.bin("math/le", call(g, "math/abs", { a: call(g, "math/mul", { a: x, b: call(g, "math/sub", { a: call(g, "math/abs", { a: x }), b: g.lit("float", 1) }) }) }), g.lit("float", 1e-4));
+      });
+      t(`quatToAxisAngle ${name}`, g.and([expectFloat(g, g.out(n, "angle"), 0), g.near(call(g, "math/length", { a: g.out(n, "axis") }), 1), ...axisAligned]));
+    }
+    {
+      const n = qta([0, 0, sqh, sqh]);
+      t("quatToAxisAngle rotation about z", g.and([g.near(g.out(n, "angle"), Math.PI / 2), expectVal(g, "float3", g.out(n, "axis"), [0, 0, 1])]));
+    }
+    {
+      const n = qta([0, 0, 0, "NaN"]);
+      t("quatToAxisAngle NaN w propagates", g.and([expectFloat(g, g.out(n, "angle"), "NaN"), expectVal(g, "float3", g.out(n, "axis"), ["NaN", "NaN", "NaN"])]));
+    }
+    // --- quatFromAxisAngle: no normalization of the axis ---
+    const qfa = (axis, angle) => g.out(g.node("math/quatFromAxisAngle", { values: { axis: val(g, "float3", axis), angle: val(g, "float", angle) } }));
+    t("quatFromAxisAngle unit axis", expectVal(g, "float4", qfa([0, 0, 1], Math.PI / 2), [0, 0, sqh, sqh]));
+    t("quatFromAxisAngle non-unit axis is not normalized", expectVal(g, "float4", qfa([2, 0, 0], Math.PI), [2, 0, 0, 0]));
+    t("quatFromAxisAngle zero axis", expectVal(g, "float4", qfa([0, 0, 0], 1), [0, 0, 0, Math.cos(0.5)]));
+    t("quatFromAxisAngle NaN axis", expectVal(g, "float4", qfa([1, "NaN", 0], 1), [Math.sin(0.5), "NaN", 0, Math.cos(0.5)]));
+    t("quatFromAxisAngle NaN angle", expectVal(g, "float4", qfa([1, 0, 0], "NaN"), ["NaN", "NaN", "NaN", "NaN"]));
+    // --- quatAngleBetween: 2 * acos(dot), no normalization, no abs ---
+    const qab = (a, b) => call(g, "math/quatAngleBetween", { a: val(g, "float4", a), b: val(g, "float4", b) });
+    t("quatAngleBetween identical", expectFloat(g, qab([0, 0, 0, 1], [0, 0, 0, 1]), 0));
+    t("quatAngleBetween opposite quaternions is 2*pi", expectFloat(g, qab([0, 0, 0, 1], [0, 0, 0, -1]), 2 * Math.PI));
+    t("quatAngleBetween quarter turn", expectFloat(g, qab([0, 0, 0, 1], [0, 0, Math.sin(0.25), Math.cos(0.25)]), 0.5));
+    t("quatAngleBetween obtuse dot", expectFloat(g, qab([0, 0, 0, 1], [0, 0, Math.sin(2), Math.cos(2)]), 4));
+    t("quatAngleBetween NaN", expectFloat(g, qab([0, 0, 0, "NaN"], [0, 0, 0, 1]), "NaN"));
+    // --- quatFromUpForward ---
+    const qfu = (up, forward) => g.out(g.node("math/quatFromUpForward", { values: { up: val(g, "float3", up), forward: val(g, "float3", forward) } }));
+    t("quatFromUpForward identity", expectVal(g, "float4", qfu([0, 1, 0], [0, 0, 1]), [0, 0, 0, 1]));
+    t("quatFromUpForward looking along x", expectVal(g, "float4", qfu([0, 1, 0], [1, 0, 0]), [0, sqh, 0, sqh]));
+    t("quatFromUpForward colinear gives a unit quaternion", g.near(call(g, "math/length", { a: qfu([0, 0, 1], [0, 0, 1]) }), 1));
+    // --- quatSlerp ---
+    const qs = (a, b, c) => g.out(g.node("math/quatSlerp", { values: { a: val(g, "float4", a), b: val(g, "float4", b), c: val(g, "float", c) } }));
+    const qz = (deg) => [0, 0, Math.sin(deg / 2), Math.cos(deg / 2)];
+    t("quatSlerp c=0", expectVal(g, "float4", qs([0, 0, 0, 1], qz(1), 0), [0, 0, 0, 1]));
+    t("quatSlerp c=1", expectVal(g, "float4", qs([0, 0, 0, 1], qz(1), 1), qz(1)));
+    t("quatSlerp midpoint", expectVal(g, "float4", qs([0, 0, 0, 1], qz(1), 0.5), qz(0.5)));
+    t("quatSlerp unclamped c=2", expectVal(g, "float4", qs([0, 0, 0, 1], qz(1), 2), qz(2)));
+    t("quatSlerp b negated (d < 0)", expectVal(g, "float4", qs([0, 0, 0, 1], qz(1).map((x) => -x), 0.5), qz(0.5)));
+    t("quatSlerp antiparallel is a no-op", expectVal(g, "float4", qs([0, 0, 0, 1], [0, 0, 0, -1], 0.5), [0, 0, 0, 1]));
+    t("quatSlerp identical quaternions", expectVal(g, "float4", qs(qz(1), qz(1), 0.3), qz(1)));
+    t("quatSlerp NaN input", expectVal(g, "float4", qs([0, 0, 0, "NaN"], qz(1), 0.5), ["NaN", "NaN", "NaN", "NaN"]));
+    // --- vector slerp (float2 / float3) ---
+    const vs = (sig, a, b, c) => g.out(g.node("math/slerp", { values: { a: val(g, sig, a), b: val(g, sig, b), c: val(g, "float", c) } }));
+    t("slerp float3 zero first vector is linear", expectVal(g, "float3", vs("float3", [0, 0, 0], [1, 2, 3], 0.5), [0.5, 1, 1.5]));
+    t("slerp float3 zero second vector is linear", expectVal(g, "float3", vs("float3", [2, 4, 6], [0, 0, 0], 0.5), [1, 2, 3]));
+    t("slerp float3 parallel is linear", expectVal(g, "float3", vs("float3", [1, 0, 0], [2, 0, 0], 0.5), [1.5, 0, 0]));
+    t("slerp float3 quarter turn", expectVal(g, "float3", vs("float3", [1, 0, 0], [0, 1, 0], 0.5), [sqh, sqh, 0]));
+    t("slerp float3 NaN input", expectVal(g, "float3", vs("float3", [1, "NaN", 0], [0, 1, 0], 0.5), ["NaN", "NaN", "NaN"]));
+    {
+      const r = vs("float3", [1, 0, 0], [-1, 0, 0], 0.5); // antiparallel: unit vector perpendicular to a
+      t("slerp float3 antiparallel", g.and([g.near(call(g, "math/length", { a: r }), 1), g.near(call(g, "math/dot", { a: r, b: val(g, "float3", [1, 0, 0]) }), 0)]));
+    }
+    t("slerp float2 zero first vector is linear", expectVal(g, "float2", vs("float2", [0, 0], [2, 4], 0.5), [1, 2]));
+    t("slerp float2 half turn", expectVal(g, "float2", vs("float2", [1, 0], [-1, 0], 0.5), [0, 1]));
+    t("slerp float2 quarter turn", expectVal(g, "float2", vs("float2", [1, 0], [0, 1], 0.5), [sqh, sqh]));
+    t("slerp float2 length is interpolated", expectVal(g, "float2", vs("float2", [1, 0], [0, 3], 0.5), [Math.cos(Math.PI / 4) * 2, Math.sin(Math.PI / 4) * 2]));
+    // --- matDecompose: translation = 4th column, lengths of the first three columns, degenerate => identity rotation ---
+    const dec4 = (m) => g.node("math/matDecompose", { values: { a: val(g, "float4x4", m) } });
+    const idRot = (n) => {
+      const e = g.node("math/extract4", { values: { a: g.out(n, "rotation") } });
+      return g.and([expectFloat(g, g.out(e, "0"), 0), expectFloat(g, g.out(e, "1"), 0), expectFloat(g, g.out(e, "2"), 0), g.near(call(g, "math/abs", { a: g.out(e, "3") }), 1)]);
+    };
+    {
+      const n = dec4([0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 3, 0, 5, 6, 7, 1]); // zero first column
+      t("matDecompose zero scale column", g.and([expectVal(g, "float3", g.out(n, "translation"), [5, 6, 7]), expectVal(g, "float3", g.out(n, "scale"), [0, 2, 3]), idRot(n)]));
+    }
+    {
+      const n = dec4([1, 0, 0, 0, 0, "NaN", 0, 0, 0, 0, 1, 0, 1, 2, 3, 1]);
+      t("matDecompose NaN column", g.and([expectVal(g, "float3", g.out(n, "translation"), [1, 2, 3]), expectVal(g, "float3", g.out(n, "scale"), [1, "NaN", 1]), idRot(n)]));
+    }
+    {
+      const n = dec4([1, 0, 0, 0, 0, 1, 0, 0, "Inf", 0, 1, 0, 0, 0, 0, 1]);
+      t("matDecompose infinite column", g.and([expectVal(g, "float3", g.out(n, "scale"), [1, 1, "Inf"]), idRot(n)]));
+    }
+    {
+      const n = dec4([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+      t("matDecompose zero matrix", g.and([expectVal(g, "float3", g.out(n, "scale"), [0, 0, 0]), idRot(n)]));
+    }
+    {
+      const n = dec4([2, 0, 0, 0, 0, 3, 0, 0, 0, 0, 4, 0, 1, 2, 3, 1]);
+      t("matDecompose scale + translation", g.and([expectVal(g, "float3", g.out(n, "translation"), [1, 2, 3]), expectVal(g, "float3", g.out(n, "scale"), [2, 3, 4]), idRot(n)]));
+    }
+    for (const [name, m] of [["mirror x", [-2, 0, 0, 0, 0, 3, 0, 0, 0, 0, 4, 0, 1, 2, 3, 1]], ["mirror z with rotation", [0, 3, 0, 0, -3, 0, 0, 0, 0, 0, -2, 0, 4, 5, 6, 1]]]) {
+      const n = dec4(m); // negative determinant: whichever of the spec's four options is used, recomposing gives back the input
+      const back = call(g, "math/matCompose", { translation: g.out(n, "translation"), rotation: g.out(n, "rotation"), scale: g.out(n, "scale") });
+      t(`matDecompose ${name} recomposes`, expectVal(g, "float4x4", back, m));
+    }
+  }, 2);
+}
+
+// Every flow link below omits the `socket` property of the target (spec: the
+// default input flow socket "in" is used). Covers immediate links as well as
+// continuations that are queued or deferred (for/while `completed`, setDelay `done`).
+function flowDefaultGraph() {
+  const built = makeGraph((g) => {
+    const I = (v) => g.lit("int", v);
+    const B = (v) => g.lit("bool", v);
+    const flag = (name) => {
+      const id = g.variable(`HasPassed_${name}`, "bool", false);
+      g.subTests.push({ name, resultVarId: id, successResultVarId: id, resultVarType: "bool", expectedResultValue: [true] });
+      return g.node("variable/set", { config: { variables: [id] }, values: { [id]: B(true) } });
+    };
+    const cases = [];
+    const add = (build) => cases.push(build);
+    // for: loopBody and completed
+    add((root) => {
+      const f = g.node("flow/for", { config: { initialIndex: 0 }, values: { startIndex: I(0), endIndex: I(3) } });
+      g.link({ node: root.n, socket: root.s }, f);
+      g.link({ node: f, socket: "loopBody" }, flag("for.loopBody omitted socket"));
+      g.link({ node: f, socket: "completed" }, flag("for.completed omitted socket"));
+    });
+    // for.completed -> for -> completed (queued continuation chains)
+    add((root) => {
+      const f1 = g.node("flow/for", { config: { initialIndex: 0 }, values: { startIndex: I(0), endIndex: I(2) } });
+      const f2 = g.node("flow/for", { config: { initialIndex: 0 }, values: { startIndex: I(0), endIndex: I(2) } });
+      g.link({ node: root.n, socket: root.s }, f1);
+      g.link({ node: f1, socket: "completed" }, f2);
+      g.link({ node: f2, socket: "completed" }, flag("for.completed -> for.completed omitted socket"));
+    });
+    // for with zero iterations still completes
+    add((root) => {
+      const f = g.node("flow/for", { config: { initialIndex: 0 }, values: { startIndex: I(0), endIndex: I(0) } });
+      g.link({ node: root.n, socket: root.s }, f);
+      g.link({ node: f, socket: "completed" }, flag("for(0 iterations).completed omitted socket"));
+    });
+    // while.completed and while.loopBody via a condition that is true once
+    add((root) => {
+      const w = g.node("flow/while", { values: { condition: B(false) } });
+      g.link({ node: root.n, socket: root.s }, w);
+      g.link({ node: w, socket: "completed" }, flag("while.completed omitted socket"));
+    });
+    // queued completed -> nested while -> completed
+    add((root) => {
+      const f = g.node("flow/for", { config: { initialIndex: 0 }, values: { startIndex: I(0), endIndex: I(1) } });
+      const w = g.node("flow/while", { values: { condition: B(false) } });
+      g.link({ node: root.n, socket: root.s }, f);
+      g.link({ node: f, socket: "completed" }, w);
+      g.link({ node: w, socket: "completed" }, flag("for.completed -> while.completed omitted socket"));
+    });
+    // for.completed -> branch / switch / doN / sequence (every kind of target)
+    add((root) => {
+      const f = g.node("flow/for", { config: { initialIndex: 0 }, values: { startIndex: I(0), endIndex: I(1) } });
+      const br = g.node("flow/branch", { values: { condition: B(true) } });
+      g.link({ node: root.n, socket: root.s }, f);
+      g.link({ node: f, socket: "completed" }, br);
+      g.link({ node: br, socket: "true" }, flag("for.completed -> branch.true omitted socket"));
+    });
+    add((root) => {
+      const f = g.node("flow/for", { config: { initialIndex: 0 }, values: { startIndex: I(0), endIndex: I(1) } });
+      const sw = g.node("flow/switch", { config: { cases: [1, 2] }, values: { selection: I(2) } });
+      g.link({ node: root.n, socket: root.s }, f);
+      g.link({ node: f, socket: "completed" }, sw);
+      g.link({ node: sw, socket: "2" }, flag("for.completed -> switch case omitted socket"));
+    });
+    add((root) => {
+      const f = g.node("flow/for", { config: { initialIndex: 0 }, values: { startIndex: I(0), endIndex: I(1) } });
+      const dn = g.node("flow/doN", { values: { n: I(1) } });
+      g.link({ node: root.n, socket: root.s }, f);
+      g.link({ node: f, socket: "completed" }, dn);
+      g.link({ node: dn, socket: "out" }, flag("for.completed -> doN.out omitted socket"));
+    });
+    add((root) => {
+      const f = g.node("flow/for", { config: { initialIndex: 0 }, values: { startIndex: I(0), endIndex: I(1) } });
+      const sq = g.node("flow/sequence");
+      g.link({ node: root.n, socket: root.s }, f);
+      g.link({ node: f, socket: "completed" }, sq);
+      g.link({ node: sq, socket: "a" }, flag("for.completed -> sequence omitted socket (a)"));
+      g.link({ node: sq, socket: "b" }, flag("for.completed -> sequence omitted socket (b)"));
+    });
+    // for.completed -> variable/set -> variable/set (default link between plain flow nodes)
+    add((root) => {
+      const f = g.node("flow/for", { config: { initialIndex: 0 }, values: { startIndex: I(0), endIndex: I(1) } });
+      const s1 = flag("for.completed -> set (1)");
+      const s2 = flag("set.out -> set omitted socket (2)");
+      g.link({ node: root.n, socket: root.s }, f);
+      g.link({ node: f, socket: "completed" }, s1);
+      g.link({ node: s1, socket: "out" }, s2);
+    });
+    // deferred: setDelay.done and setDelay.out
+    add((root) => {
+      const d = g.node("flow/setDelay", { values: { duration: g.lit("float", 0.1) } });
+      g.link({ node: root.n, socket: root.s }, d);
+      g.link({ node: d, socket: "out" }, flag("setDelay.out omitted socket"));
+      g.link({ node: d, socket: "done" }, flag("setDelay.done omitted socket"));
+    });
+    // deferred then queued: setDelay.done -> for.completed
+    add((root) => {
+      const d = g.node("flow/setDelay", { values: { duration: g.lit("float", 0.1) } });
+      const f = g.node("flow/for", { config: { initialIndex: 0 }, values: { startIndex: I(0), endIndex: I(2) } });
+      g.link({ node: root.n, socket: root.s }, d);
+      g.link({ node: d, socket: "done" }, f);
+      g.link({ node: f, socket: "completed" }, flag("setDelay.done -> for.completed omitted socket"));
+    });
+    // variable/interpolate.done
+    add((root) => {
+      const v = g.variable("interpolated", "float", 0);
+      const it = g.node("variable/interpolate", {
+        config: { variable: v, useSlerp: false },
+        values: { value: g.lit("float", 1), duration: g.lit("float", 0.1), p1: g.lit("float2", [0, 0]), p2: g.lit("float2", [1, 1]) }
+      });
+      g.link({ node: root.n, socket: root.s }, it);
+      g.link({ node: it, socket: "done" }, flag("variable/interpolate.done omitted socket"));
+    });
+    // root: sequence of independent cases; its own links omit the socket too
+    const keys = cases.map((_, i) => String.fromCharCode(97 + i));
+    const seq = g.node("flow/sequence");
+    g.push(seq);
+    g.tails = [];
+    cases.forEach((c, i) => c({ n: seq, s: keys[i] }));
+  }, 1.5);
+  // strip every explicit default target socket
+  for (const n of built.graph.nodes) for (const f of Object.values(n.flows ?? {})) if (f.socket === "in") delete f.socket;
+  return built;
+}
+
+// ---------------------------------------------------------------------------
 // Assets
 // ---------------------------------------------------------------------------
 function animationAsset(header, active) {
@@ -446,7 +882,11 @@ const SUITE = [
   { name: "gating_version_21_without_minversion", ...pointerAsset({ version: "2.1" }, gatingGraph(1)) },
   { name: "absent_array_length", ...pointerAsset(A21, absentLengthGraph(), { shapes: undefined, files: undefined, externalAssets: undefined, nodes: [{}], scenes: [{ nodes: [0] }], materials: undefined }) },
   { name: "animation_visible", ...animationAsset(A21, true) },
-  { name: "animation_visible_gated", ...animationAsset({ version: "2.0" }, false) }
+  { name: "animation_visible_gated", ...animationAsset({ version: "2.0" }, false) },
+  { name: "math_clamp_edges", ...pointerAsset({ version: "2.0" }, clampGraph()) },
+  { name: "math_inverse_edges", ...pointerAsset({ version: "2.0" }, inverseGraph()) },
+  { name: "math_degenerate_inputs", ...pointerAsset({ version: "2.0" }, degenerateGraph()) },
+  { name: "flow_default_socket", ...pointerAsset({ version: "2.0" }, flowDefaultGraph()) }
 ];
 
 // ---------------------------------------------------------------------------

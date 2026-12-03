@@ -220,11 +220,12 @@ m.clamp = function(a, b, c)
   for i = 1, #av do
     local lo = low[i] or low[1]
     local hi = high[i] or high[1]
-    out[i] = jsmax(lo, jsmin(hi, av[i]))
+    -- spec L759-L782: min(max(a, min(b, c)), max(b, c)) -- correct when b > c
+    out[i] = jsmin(jsmax(av[i], jsmin(lo, hi)), jsmax(lo, hi))
   end
   return scalarize(out)
 end
-m.clampInt = function(a, b, c) return i32(jsmax(b, jsmin(c, a))) end
+m.clampInt = function(a, b, c) return i32(jsmin(jsmax(a, jsmin(b, c)), jsmax(b, c))) end
 m.mix = function(a, b, c)
   local av = arr(a)
   local bv = arr(b)

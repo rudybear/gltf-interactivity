@@ -1,0 +1,1255 @@
+{
+  "glbFileName": "math_degenerate_inputs.glb",
+  "name": "gltf21/math_degenerate_inputs",
+  "tests": [
+    {
+      "name": "gltf21/math_degenerate_inputs",
+      "description": "",
+      "entryPoints": [],
+      "subTests": [
+        {
+          "name": "math/min (0, -0)",
+          "resultVarId": 0,
+          "successResultVarId": 0,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/min (-0, 0)",
+          "resultVarId": 1,
+          "successResultVarId": 1,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/min (-0, -0)",
+          "resultVarId": 2,
+          "successResultVarId": 2,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/min (0, 0)",
+          "resultVarId": 3,
+          "successResultVarId": 3,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/min (NaN, 1)",
+          "resultVarId": 4,
+          "successResultVarId": 4,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/min (1, NaN)",
+          "resultVarId": 5,
+          "successResultVarId": 5,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/min (NaN, NaN)",
+          "resultVarId": 6,
+          "successResultVarId": 6,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/min (Inf, -Inf)",
+          "resultVarId": 7,
+          "successResultVarId": 7,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/min (2, 1)",
+          "resultVarId": 8,
+          "successResultVarId": 8,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/max (0, -0)",
+          "resultVarId": 9,
+          "successResultVarId": 9,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/max (-0, 0)",
+          "resultVarId": 10,
+          "successResultVarId": 10,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/max (-0, -0)",
+          "resultVarId": 11,
+          "successResultVarId": 11,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/max (0, 0)",
+          "resultVarId": 12,
+          "successResultVarId": 12,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/max (NaN, 1)",
+          "resultVarId": 13,
+          "successResultVarId": 13,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/max (1, NaN)",
+          "resultVarId": 14,
+          "successResultVarId": 14,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/max (NaN, NaN)",
+          "resultVarId": 15,
+          "successResultVarId": 15,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/max (Inf, -Inf)",
+          "resultVarId": 16,
+          "successResultVarId": 16,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/max (2, 1)",
+          "resultVarId": 17,
+          "successResultVarId": 17,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/sign (-0)",
+          "resultVarId": 18,
+          "successResultVarId": 18,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/sign (0)",
+          "resultVarId": 19,
+          "successResultVarId": 19,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/sign (NaN)",
+          "resultVarId": 20,
+          "successResultVarId": 20,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/sign (Inf)",
+          "resultVarId": 21,
+          "successResultVarId": 21,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/sign (-Inf)",
+          "resultVarId": 22,
+          "successResultVarId": 22,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/sign (-3)",
+          "resultVarId": 23,
+          "successResultVarId": 23,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/sign (2)",
+          "resultVarId": 24,
+          "successResultVarId": 24,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/abs (-0)",
+          "resultVarId": 25,
+          "successResultVarId": 25,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/abs (NaN)",
+          "resultVarId": 26,
+          "successResultVarId": 26,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/abs (-Inf)",
+          "resultVarId": 27,
+          "successResultVarId": 27,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/abs (-3)",
+          "resultVarId": 28,
+          "successResultVarId": 28,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/saturate (-0)",
+          "resultVarId": 29,
+          "successResultVarId": 29,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/saturate (NaN)",
+          "resultVarId": 30,
+          "successResultVarId": 30,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/saturate (Inf)",
+          "resultVarId": 31,
+          "successResultVarId": 31,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/saturate (-Inf)",
+          "resultVarId": 32,
+          "successResultVarId": 32,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/saturate (0.25)",
+          "resultVarId": 33,
+          "successResultVarId": 33,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/saturate (2)",
+          "resultVarId": 34,
+          "successResultVarId": 34,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/saturate (-2)",
+          "resultVarId": 35,
+          "successResultVarId": 35,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/round (2.5)",
+          "resultVarId": 36,
+          "successResultVarId": 36,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/round (-2.5)",
+          "resultVarId": 37,
+          "successResultVarId": 37,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/round (0.5)",
+          "resultVarId": 38,
+          "successResultVarId": 38,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/round (-0.5)",
+          "resultVarId": 39,
+          "successResultVarId": 39,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/round (-0)",
+          "resultVarId": 40,
+          "successResultVarId": 40,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/round (NaN)",
+          "resultVarId": 41,
+          "successResultVarId": 41,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/round (Inf)",
+          "resultVarId": 42,
+          "successResultVarId": 42,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "math/round (1.4)",
+          "resultVarId": 43,
+          "successResultVarId": 43,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "smoothStep (0, 1, 0.25)",
+          "resultVarId": 44,
+          "successResultVarId": 44,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "smoothStep (1, 0, 0.25)",
+          "resultVarId": 45,
+          "successResultVarId": 45,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "smoothStep (1, 0, 0.75)",
+          "resultVarId": 46,
+          "successResultVarId": 46,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "smoothStep (1, 0, 2)",
+          "resultVarId": 47,
+          "successResultVarId": 47,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "smoothStep (1, 0, -1)",
+          "resultVarId": 48,
+          "successResultVarId": 48,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "smoothStep (3, 1, 2)",
+          "resultVarId": 49,
+          "successResultVarId": 49,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "smoothStep (2, 2, 3)",
+          "resultVarId": 50,
+          "successResultVarId": 50,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "smoothStep (2, 2, 1)",
+          "resultVarId": 51,
+          "successResultVarId": 51,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "smoothStep (2, 2, 2)",
+          "resultVarId": 52,
+          "successResultVarId": 52,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "smoothStep (NaN, 1, 0.5)",
+          "resultVarId": 53,
+          "successResultVarId": 53,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "smoothStep (0, NaN, 0.5)",
+          "resultVarId": 54,
+          "successResultVarId": 54,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "smoothStep (0, 1, NaN)",
+          "resultVarId": 55,
+          "successResultVarId": 55,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "smoothStep (0, Inf, 1)",
+          "resultVarId": 56,
+          "successResultVarId": 56,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "smoothStep (0, 1, Inf)",
+          "resultVarId": 57,
+          "successResultVarId": 57,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "smoothStep (0, 1, -Inf)",
+          "resultVarId": 58,
+          "successResultVarId": 58,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "smoothStep float3 unordered edges",
+          "resultVarId": 59,
+          "successResultVarId": 59,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "mix (0, 1, 0.5)",
+          "resultVarId": 60,
+          "successResultVarId": 60,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "mix (0, 1, 2)",
+          "resultVarId": 61,
+          "successResultVarId": 61,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "mix (0, 1, -1)",
+          "resultVarId": 62,
+          "successResultVarId": 62,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "mix (1, Inf, 0)",
+          "resultVarId": 63,
+          "successResultVarId": 63,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "mix (NaN, 1, 0.5)",
+          "resultVarId": 64,
+          "successResultVarId": 64,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "mix (1, 2, NaN)",
+          "resultVarId": 65,
+          "successResultVarId": 65,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "mix (1, Inf, 1)",
+          "resultVarId": 66,
+          "successResultVarId": 66,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "mix (Inf, -Inf, 0.5)",
+          "resultVarId": 67,
+          "successResultVarId": 67,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "length float2 [NaN,Inf]",
+          "resultVarId": 68,
+          "successResultVarId": 68,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "length float3 [-Inf,NaN,1]",
+          "resultVarId": 69,
+          "successResultVarId": 69,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "length float2 [NaN,1]",
+          "resultVarId": 70,
+          "successResultVarId": 70,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "length float2 [-0,-0]",
+          "resultVarId": 71,
+          "successResultVarId": 71,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "length float2 [3,4]",
+          "resultVarId": 72,
+          "successResultVarId": 72,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "length float3 [1,2,2]",
+          "resultVarId": 73,
+          "successResultVarId": 73,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "length float4 [-0,0,-0,0]",
+          "resultVarId": 74,
+          "successResultVarId": 74,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "length float -3",
+          "resultVarId": 75,
+          "successResultVarId": 75,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "normalize zero float3",
+          "resultVarId": 76,
+          "successResultVarId": 76,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "normalize negative zero float3",
+          "resultVarId": 77,
+          "successResultVarId": 77,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "normalize NaN float3",
+          "resultVarId": 78,
+          "successResultVarId": 78,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "normalize NaN with Inf float3",
+          "resultVarId": 79,
+          "successResultVarId": 79,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "normalize Inf float2",
+          "resultVarId": 80,
+          "successResultVarId": 80,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "normalize -Inf float4",
+          "resultVarId": 81,
+          "successResultVarId": 81,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "normalize zero float",
+          "resultVarId": 82,
+          "successResultVarId": 82,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "normalize NaN float",
+          "resultVarId": 83,
+          "successResultVarId": 83,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "normalize unit float3",
+          "resultVarId": 84,
+          "successResultVarId": 84,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "normalize float2",
+          "resultVarId": 85,
+          "successResultVarId": 85,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "normalize float",
+          "resultVarId": 86,
+          "successResultVarId": 86,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "normalize float4",
+          "resultVarId": 87,
+          "successResultVarId": 87,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatFromDirections parallel is identity",
+          "resultVarId": 88,
+          "successResultVarId": 88,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatFromDirections antiparallel x",
+          "resultVarId": 89,
+          "successResultVarId": 89,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatFromDirections antiparallel y",
+          "resultVarId": 90,
+          "successResultVarId": 90,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatFromDirections antiparallel z",
+          "resultVarId": 91,
+          "successResultVarId": 91,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatFromDirections antiparallel diagonal",
+          "resultVarId": 92,
+          "successResultVarId": 92,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatFromDirections x to y",
+          "resultVarId": 93,
+          "successResultVarId": 93,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatFromDirections NaN input",
+          "resultVarId": 94,
+          "successResultVarId": 94,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatToAxisAngle identity",
+          "resultVarId": 95,
+          "successResultVarId": 95,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatToAxisAngle w=-1",
+          "resultVarId": 96,
+          "successResultVarId": 96,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatToAxisAngle w=-1 with tiny xyz",
+          "resultVarId": 97,
+          "successResultVarId": 97,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatToAxisAngle rotation about z",
+          "resultVarId": 98,
+          "successResultVarId": 98,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatToAxisAngle NaN w propagates",
+          "resultVarId": 99,
+          "successResultVarId": 99,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatFromAxisAngle unit axis",
+          "resultVarId": 100,
+          "successResultVarId": 100,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatFromAxisAngle non-unit axis is not normalized",
+          "resultVarId": 101,
+          "successResultVarId": 101,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatFromAxisAngle zero axis",
+          "resultVarId": 102,
+          "successResultVarId": 102,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatFromAxisAngle NaN axis",
+          "resultVarId": 103,
+          "successResultVarId": 103,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatFromAxisAngle NaN angle",
+          "resultVarId": 104,
+          "successResultVarId": 104,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatAngleBetween identical",
+          "resultVarId": 105,
+          "successResultVarId": 105,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatAngleBetween opposite quaternions is 2*pi",
+          "resultVarId": 106,
+          "successResultVarId": 106,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatAngleBetween quarter turn",
+          "resultVarId": 107,
+          "successResultVarId": 107,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatAngleBetween obtuse dot",
+          "resultVarId": 108,
+          "successResultVarId": 108,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatAngleBetween NaN",
+          "resultVarId": 109,
+          "successResultVarId": 109,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatFromUpForward identity",
+          "resultVarId": 110,
+          "successResultVarId": 110,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatFromUpForward looking along x",
+          "resultVarId": 111,
+          "successResultVarId": 111,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatFromUpForward colinear gives a unit quaternion",
+          "resultVarId": 112,
+          "successResultVarId": 112,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatSlerp c=0",
+          "resultVarId": 113,
+          "successResultVarId": 113,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatSlerp c=1",
+          "resultVarId": 114,
+          "successResultVarId": 114,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatSlerp midpoint",
+          "resultVarId": 115,
+          "successResultVarId": 115,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatSlerp unclamped c=2",
+          "resultVarId": 116,
+          "successResultVarId": 116,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatSlerp b negated (d < 0)",
+          "resultVarId": 117,
+          "successResultVarId": 117,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatSlerp antiparallel is a no-op",
+          "resultVarId": 118,
+          "successResultVarId": 118,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatSlerp identical quaternions",
+          "resultVarId": 119,
+          "successResultVarId": 119,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "quatSlerp NaN input",
+          "resultVarId": 120,
+          "successResultVarId": 120,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "slerp float3 zero first vector is linear",
+          "resultVarId": 121,
+          "successResultVarId": 121,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "slerp float3 zero second vector is linear",
+          "resultVarId": 122,
+          "successResultVarId": 122,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "slerp float3 parallel is linear",
+          "resultVarId": 123,
+          "successResultVarId": 123,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "slerp float3 quarter turn",
+          "resultVarId": 124,
+          "successResultVarId": 124,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "slerp float3 NaN input",
+          "resultVarId": 125,
+          "successResultVarId": 125,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "slerp float3 antiparallel",
+          "resultVarId": 126,
+          "successResultVarId": 126,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "slerp float2 zero first vector is linear",
+          "resultVarId": 127,
+          "successResultVarId": 127,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "slerp float2 half turn",
+          "resultVarId": 128,
+          "successResultVarId": 128,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "slerp float2 quarter turn",
+          "resultVarId": 129,
+          "successResultVarId": 129,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "slerp float2 length is interpolated",
+          "resultVarId": 130,
+          "successResultVarId": 130,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "matDecompose zero scale column",
+          "resultVarId": 131,
+          "successResultVarId": 131,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "matDecompose NaN column",
+          "resultVarId": 132,
+          "successResultVarId": 132,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "matDecompose infinite column",
+          "resultVarId": 133,
+          "successResultVarId": 133,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "matDecompose zero matrix",
+          "resultVarId": 134,
+          "successResultVarId": 134,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "matDecompose scale + translation",
+          "resultVarId": 135,
+          "successResultVarId": 135,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "matDecompose mirror x recomposes",
+          "resultVarId": 136,
+          "successResultVarId": 136,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "matDecompose mirror z with rotation recomposes",
+          "resultVarId": 137,
+          "successResultVarId": 137,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        }
+      ]
+    }
+  ]
+}

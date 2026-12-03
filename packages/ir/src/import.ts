@@ -88,6 +88,7 @@ export type GraphValueRef = { node: number; socket?: string };
 // `value` may be omitted: the spec then defines the type-default (NaN for float types).
 export type GraphValueLiteral = { type: number; value?: Array<number | boolean | string> };
 export type GraphNodeValue = GraphValueRef | GraphValueLiteral;
+// The JSON may omit `socket` (spec: defaults to "in"); the Importer constructor resolves it, so internally it is always set.
 export type GraphFlowRef = { node: number; socket: string };
 
 export type GraphNode = {
@@ -220,7 +221,17 @@ class Importer {
     // Spec "Configuration": an invalid configuration means the op's default
     // configuration. Resolve it once here (shared kernel rule, same as the
     // interpreter's normalizeGraph) so every raising rule sees valid config.
-    const nodes = (graph.nodes ?? []).map((node, idx) => {
+    // Likewise for flow links: spec "Flows" (Specification.adoc L5397) says an
+    // omitted `socket` targets the default input flow socket "in".
+    const withDefaultSockets = (node: GraphNode): GraphNode => {
+      const flows = node.flows;
+      if (!flows || Object.values(flows).every((f) => typeof f.socket === "string")) {
+        return node;
+      }
+      return { ...node, flows: Object.fromEntries(Object.entries(flows).map(([key, f]) => [key, { ...f, socket: f.socket ?? "in" }])) };
+    };
+    const nodes = (graph.nodes ?? []).map((raw, idx) => {
+      const node = withDefaultSockets(raw);
       if (unsupportedDecls.has(node.declaration)) {
         this.unsupportedNodes.add(idx);
         return node;

@@ -60,14 +60,20 @@ def is_nan(x: float) -> bool:
 
 
 def fmin(a: float, b: float) -> float:
+    # Math.min: NaN-propagating, and -0 is less than +0.
     if a != a or b != b:
         return NAN
+    if a == 0 and b == 0:
+        return a if math.copysign(1.0, a) < 0 else b
     return a if a < b else b
 
 
 def fmax(a: float, b: float) -> float:
+    # Math.max: NaN-propagating, and +0 is greater than -0.
     if a != a or b != b:
         return NAN
+    if a == 0 and b == 0:
+        return a if math.copysign(1.0, a) > 0 else b
     return a if a > b else b
 
 

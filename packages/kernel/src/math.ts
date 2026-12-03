@@ -76,38 +76,35 @@ export function vectorSlerp(a: number[], b: number[], t: number): number[] {
   return na.map((item, i) => (item * cs + rxa[i] * sn + r[i] * rda * (1 - cs)) * L);
 }
 
+// Spec L2226-L2275: no normalization; d < 0 flips b; d close to one => linear
+// weights; NaN/Inf propagate.
 export function quatSlerp(a: number[], b: number[], t: number): number[] {
-  let cosTheta = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+  let d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
   let bx = b[0];
   let by = b[1];
   let bz = b[2];
   let bw = b[3];
-  if (cosTheta < 0) {
-    cosTheta = -cosTheta;
+  if (d < 0) {
+    d = -d;
     bx = -bx;
     by = -by;
     bz = -bz;
     bw = -bw;
   }
-  if (cosTheta > 0.9995) {
-    return quatNormalize([
-      a[0] + t * (bx - a[0]),
-      a[1] + t * (by - a[1]),
-      a[2] + t * (bz - a[2]),
-      a[3] + t * (bw - a[3])
-    ]);
+  let ka: number;
+  let kb: number;
+  if (d > 0.9995) {
+    ka = 1 - t;
+    kb = t;
+  } else {
+    const omega = Math.acos(d);
+    const so = Math.sin(omega);
+    ka = Math.sin(omega * (1 - t)) / so;
+    kb = Math.sin(omega * t) / so;
   }
-  const angle = Math.acos(Math.max(-1, Math.min(1, cosTheta)));
-  const sinTheta = Math.sin(angle);
-  const w1 = Math.sin((1 - t) * angle) / sinTheta;
-  const w2 = Math.sin(t * angle) / sinTheta;
-  return [
-    a[0] * w1 + bx * w2,
-    a[1] * w1 + by * w2,
-    a[2] * w1 + bz * w2,
-    a[3] * w1 + bw * w2
-  ];
+  return [a[0] * ka + bx * kb, a[1] * ka + by * kb, a[2] * ka + bz * kb, a[3] * ka + bw * kb];
 }
+
 export function mat4Identity(): number[] {
   return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 }
@@ -128,8 +125,9 @@ export function mat2Determinant(m: number[]): number {
 
 export function mat2Invert(m: number[]): { value: number[]; isValid: boolean } {
   const det = mat2Determinant(m);
+  // Spec L1790-L1795: zero, NaN or infinite determinant => isValid false and an all-positive-zero matrix.
   if (!det || !Number.isFinite(det)) {
-    return { value: [NaN, NaN, NaN, NaN], isValid: false };
+    return { value: [0, 0, 0, 0], isValid: false };
   }
   const inv = 1 / det;
   return { value: [m[3] * inv, -m[1] * inv, -m[2] * inv, m[0] * inv], isValid: true };
@@ -159,7 +157,7 @@ export function mat3Determinant(m: number[]): number {
 export function mat3Invert(m: number[]): { value: number[]; isValid: boolean } {
   const det = mat3Determinant(m);
   if (!det || !Number.isFinite(det)) {
-    return { value: new Array(9).fill(NaN), isValid: false };
+    return { value: new Array(9).fill(0), isValid: false };
   }
   const inv = 1 / det;
   return {
@@ -254,8 +252,8 @@ export function mat4Invert(m: number[]): { value: number[]; isValid: boolean } {
   const b11 = a22 * a33 - a23 * a32;
 
   let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
-  if (!det) {
-    return { value: mat4Identity(), isValid: false };
+  if (!det || !Number.isFinite(det)) {
+    return { value: new Array(16).fill(0), isValid: false };
   }
   det = 1.0 / det;
 
@@ -380,47 +378,67 @@ export function transformVec(vec: number[], mat: number[]): number[] {
   return out;
 }
 
+// Spec L2039-L2073: no normalization (the axis is assumed unit); NaN/Inf propagate.
 export function quatFromAxisAngle(axis: number[], angle: number): number[] {
-  const [x, y, z] = axis;
-  const len = Math.hypot(x, y, z) || 1;
-  const half = angle / 2;
-  const s = Math.sin(half) / len;
-  return quatNormalize([x * s, y * s, z * s, Math.cos(half)]);
+  const half = 0.5 * angle;
+  const s = Math.sin(half);
+  return [axis[0] * s, axis[1] * s, axis[2] * s, Math.cos(half)];
 }
 
+// Spec L2074-L2113: |w| close to one => angle 0 and an axis-aligned unit axis;
+// otherwise axis = xyz / sqrt(1 - w^2), angle = 2 * acos(w). The input is not
+// normalized and NaN/Inf propagate.
 export function quatToAxisAngle(quat: number[]): { axis: number[]; angle: number } {
-  const q = quatNormalize(quat);
-  const angle = 2 * Math.acos(Math.max(-1, Math.min(1, q[3])));
-  const s = Math.sqrt(1 - q[3] * q[3]);
-  if (s < 0.0001) {
-    return { axis: [1, 0, 0], angle };
+  const w = quat[3];
+  if (Math.abs(Math.abs(w) - 1) < 5e-9) {
+    return { axis: [1, 0, 0], angle: 0 };
   }
-  return { axis: [q[0] / s, q[1] / s, q[2] / s], angle };
+  const s = Math.sqrt(1 - w * w);
+  return { axis: [quat[0] / s, quat[1] / s, quat[2] / s], angle: 2 * Math.acos(w) };
 }
 
-export function quatFromDirections(a: number[], b: number[]): number[] {
-  const v1 = normalizeVec3(a);
-  const v2 = normalizeVec3(b);
-  const dot = v1[0] * v2[0] + v1[1] * v2[1] + v1[2] * v2[2];
-  if (dot < -0.999999) {
-    const axis = Math.abs(v1[0]) > 0.1 ? [0, 1, 0] : [1, 0, 0];
-    const cross = crossVec3(v1, axis);
-    return quatFromAxisAngle(cross, Math.PI);
+// A unit vector perpendicular to `a` (cross with the axis `a` is least aligned with).
+export function perpendicularUnit(a: number[]): number[] {
+  const ax = Math.abs(a[0]);
+  const ay = Math.abs(a[1]);
+  const az = Math.abs(a[2]);
+  const axis = ax <= ay && ax <= az ? [1, 0, 0] : ay <= az ? [0, 1, 0] : [0, 0, 1];
+  return normalizeOrZero(crossVec3(a, axis));
+}
+
+// math/normalize's value output: divide by the length, or all positive zeros
+// when the length is zero, NaN or infinite (spec L1540).
+export function normalizeOrZero(v: number[]): number[] {
+  const len = Math.hypot(...v);
+  if (!(len > 0) || len === Infinity) {
+    return v.map(() => 0);
   }
-  const cross = crossVec3(v1, v2);
-  return quatNormalize([cross[0], cross[1], cross[2], 1 + dot]);
+  return v.map((x) => x / len);
+}
+
+// Spec L2114-L2159. Inputs are assumed unit and are not normalized; NaN/Inf propagate.
+export function quatFromDirections(a: number[], b: number[]): number[] {
+  const EPS = 1e-6; // implementation-defined "close to" threshold
+  const c = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  if (c > 1 - EPS) {
+    return [0, 0, 0, 1];
+  }
+  if (c < -1 + EPS) {
+    const p = perpendicularUnit(a);
+    return [p[0], p[1], p[2], 0];
+  }
+  const r = normalizeOrZero(crossVec3(a, b));
+  const k = Math.sqrt(0.5 - 0.5 * c);
+  return [r[0] * k, r[1] * k, r[2] * k, Math.sqrt(0.5 + 0.5 * c)];
 }
 
 export function quatFromUpForward(up: number[], forward: number[]): number[] {
-  const r = normalizeVec3(forward);
-  const y = normalizeVec3(up);
-  let s = crossVec3(y, r);
-  const sLen = Math.hypot(s[0], s[1], s[2]);
-  if (sLen < 1e-5) {
-    const axis = Math.abs(r[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
-    s = crossVec3(axis, r);
-  }
-  s = normalizeVec3(s);
+  // Spec L2160-L2200: inputs are assumed unit and are not normalized.
+  const r = forward;
+  const y = up;
+  const cross = crossVec3(y, r);
+  // colinear (within an implementation-defined threshold): any unit vector perpendicular to r
+  const s = Math.hypot(cross[0], cross[1], cross[2]) < 1e-5 ? perpendicularUnit(r) : normalizeOrZero(cross);
   const t = crossVec3(r, s);
   const m00 = s[0], m01 = t[0], m02 = r[0];
   const m10 = s[1], m11 = t[1], m12 = r[1];
@@ -444,10 +462,11 @@ export function quatFromUpForward(up: number[], forward: number[]): number[] {
 }
 
 export function quatAngleBetween(a: number[], b: number[]): number {
-  const qa = quatNormalize(a);
-  const qb = quatNormalize(b);
-  const dot = qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3];
-  return Math.acos(Math.min(1, Math.abs(dot))) * 2;
+  // Spec L2002-L2038: 2 * acos(a . b); inputs are assumed unit and are not normalized.
+  let dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+  if (dot > 1 && dot < 1 + 1e-6) dot = 1; // absorb rounding of unit inputs
+  if (dot < -1 && dot > -1 - 1e-6) dot = -1;
+  return 2 * Math.acos(dot);
 }
 
 export function normalizeVec3(a: number[]): number[] {

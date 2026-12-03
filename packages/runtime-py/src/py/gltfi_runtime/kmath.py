@@ -7,7 +7,7 @@
 # name (mirrors math.ts's own object-literal return shape verbatim).
 import math
 
-from .numeric import fmax, fmin, safe_acos, safe_sqrt
+from .numeric import fmax, fmin, safe_acos, safe_cos, safe_sin, safe_sqrt
 
 
 def hypot(*args: float) -> float:
@@ -70,27 +70,26 @@ def vector_slerp(a: list, b: list, t: float) -> list:
 
 
 def quat_slerp(a: list, b: list, t: float) -> list:
-    cos_theta = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]
+    # Spec L2226-L2275: no normalization; d < 0 flips b; d close to one -> linear
+    # weights; NaN/Inf propagate.
+    d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]
     bx, by, bz, bw = b[0], b[1], b[2], b[3]
-    if cos_theta < 0:
-        cos_theta = -cos_theta
+    if d < 0:
+        d = -d
         bx, by, bz, bw = -bx, -by, -bz, -bw
-    if cos_theta > 0.9995:
-        return quat_normalize([
-            a[0] + t * (bx - a[0]),
-            a[1] + t * (by - a[1]),
-            a[2] + t * (bz - a[2]),
-            a[3] + t * (bw - a[3]),
-        ])
-    angle = safe_acos(fmax(-1, fmin(1, cos_theta)))
-    sin_theta = math.sin(angle)
-    w1 = math.sin((1 - t) * angle) / sin_theta
-    w2 = math.sin(t * angle) / sin_theta
+    if d > 0.9995:
+        ka = 1 - t
+        kb = t
+    else:
+        omega = safe_acos(d)
+        so = safe_sin(omega)
+        ka = safe_sin(omega * (1 - t)) / so
+        kb = safe_sin(omega * t) / so
     return [
-        a[0] * w1 + bx * w2,
-        a[1] * w1 + by * w2,
-        a[2] * w1 + bz * w2,
-        a[3] * w1 + bw * w2,
+        a[0] * ka + bx * kb,
+        a[1] * ka + by * kb,
+        a[2] * ka + bz * kb,
+        a[3] * ka + bw * kb,
     ]
 
 
@@ -114,7 +113,8 @@ def mat2_determinant(m: list) -> float:
 def mat2_invert(m: list) -> dict:
     det = mat2_determinant(m)
     if det == 0 or det != det or math.isinf(det):
-        return {"value": [float("nan")] * 4, "isValid": False}
+        # spec L1790-L1795: all positive zeros
+        return {"value": [0.0] * 4, "isValid": False}
     inv = 1 / det
     return {"value": [m[3] * inv, -m[1] * inv, -m[2] * inv, m[0] * inv], "isValid": True}
 
@@ -134,7 +134,7 @@ def mat3_determinant(m: list) -> float:
 def mat3_invert(m: list) -> dict:
     det = mat3_determinant(m)
     if det == 0 or det != det or math.isinf(det):
-        return {"value": [float("nan")] * 9, "isValid": False}
+        return {"value": [0.0] * 9, "isValid": False}
     inv = 1 / det
     return {
         "value": [
@@ -211,12 +211,10 @@ def mat4_invert(m: list) -> dict:
     b11 = a22 * a33 - a23 * a32
 
     det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06
-    # Mirrors the TS source's `if (!det)` exactly: rejects 0 and NaN, but NOT
-    # Infinity — asymmetric with mat2Invert/mat3Invert above (which also
-    # reject non-finite determinants); that asymmetry lives in the TS oracle
-    # itself, not a transcription bug.
-    if det == 0 or det != det:
-        return {"value": mat4_identity(), "isValid": False}
+    # Spec L1790-L1795: zero, NaN or infinite determinant -> isValid false and an
+    # all-positive-zero matrix (same rule as mat2_invert/mat3_invert).
+    if det == 0 or det != det or math.isinf(det):
+        return {"value": [0.0] * 16, "isValid": False}
     det = 1.0 / det
 
     out = [0.0] * 16
@@ -324,22 +322,23 @@ def transform_vec(vec: list, mat: list) -> list:
 
 
 def quat_from_axis_angle(axis: list, angle: float) -> list:
-    x, y, z = axis[0], axis[1], axis[2]
-    len_ = hypot(x, y, z)
-    if len_ == 0:
-        len_ = 1
-    half = angle / 2
-    s = math.sin(half) / len_
-    return quat_normalize([x * s, y * s, z * s, math.cos(half)])
+    # Spec L2039-L2073: no normalization (the axis is assumed unit); NaN/Inf propagate.
+    half = 0.5 * angle
+    s = safe_sin(half)
+    return [axis[0] * s, axis[1] * s, axis[2] * s, safe_cos(half)]
 
 
 def quat_to_axis_angle(quat: list) -> dict:
-    q = quat_normalize(quat)
-    angle = 2 * safe_acos(fmax(-1, fmin(1, q[3])))
-    s = safe_sqrt(1 - q[3] * q[3])
-    if s < 0.0001:
-        return {"axis": [1, 0, 0], "angle": angle}
-    return {"axis": [q[0] / s, q[1] / s, q[2] / s], "angle": angle}
+    # Spec L2074-L2113: |w| close to one -> angle 0 and an axis-aligned unit
+    # axis; otherwise axis = xyz / sqrt(1 - w^2), angle = 2 * acos(w).
+    w = quat[3]
+    if abs(abs(w) - 1) < 5e-9:
+        return {"axis": [1, 0, 0], "angle": 0.0}
+    s = safe_sqrt(1 - w * w)
+    if s == 0 or s != s:
+        nan = float("nan")
+        return {"axis": [nan, nan, nan], "angle": 2 * safe_acos(w)}
+    return {"axis": [quat[0] / s, quat[1] / s, quat[2] / s], "angle": 2 * safe_acos(w)}
 
 
 def normalize_vec3(a: list) -> list:
@@ -357,27 +356,50 @@ def cross_vec3(a: list, b: list) -> list:
     ]
 
 
+def normalize_or_zero(v: list) -> list:
+    """math/normalize's value output: x / length, or all positive zeros when the
+    length is zero, NaN or infinite (spec L1540)."""
+    len_ = hypot(*v)
+    if not (len_ > 0) or math.isinf(len_):
+        return [0.0] * len(v)
+    return [x / len_ for x in v]
+
+
+def perpendicular_unit(a: list) -> list:
+    """A unit vector perpendicular to a (cross with the axis a is least aligned with)."""
+    ax, ay, az = abs(a[0]), abs(a[1]), abs(a[2])
+    if ax <= ay and ax <= az:
+        axis = [1, 0, 0]
+    elif ay <= az:
+        axis = [0, 1, 0]
+    else:
+        axis = [0, 0, 1]
+    return normalize_or_zero(cross_vec3(a, axis))
+
+
 def quat_from_directions(a: list, b: list) -> list:
-    v1 = normalize_vec3(a)
-    v2 = normalize_vec3(b)
-    dot = v1[0] * v2[0] + v1[1] * v2[1] + v1[2] * v2[2]
-    if dot < -0.999999:
-        axis = [0, 1, 0] if abs(v1[0]) > 0.1 else [1, 0, 0]
-        cross = cross_vec3(v1, axis)
-        return quat_from_axis_angle(cross, math.pi)
-    cross = cross_vec3(v1, v2)
-    return quat_normalize([cross[0], cross[1], cross[2], 1 + dot])
+    # Spec L2114-L2159. Inputs are assumed unit and are not normalized; NaN/Inf propagate.
+    EPS = 1e-6  # implementation-defined "close to" threshold
+    c = a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    if c > 1 - EPS:
+        return [0, 0, 0, 1]
+    if c < -1 + EPS:
+        p = perpendicular_unit(a)
+        return [p[0], p[1], p[2], 0]
+    r = normalize_or_zero(cross_vec3(a, b))
+    k = safe_sqrt(0.5 - 0.5 * c)
+    return [r[0] * k, r[1] * k, r[2] * k, safe_sqrt(0.5 + 0.5 * c)]
 
 
 def quat_from_up_forward(up: list, forward: list) -> list:
-    r = normalize_vec3(forward)
-    y = normalize_vec3(up)
-    s = cross_vec3(y, r)
-    s_len = hypot(s[0], s[1], s[2])
-    if s_len < 1e-5:
-        axis = [0, 1, 0] if abs(r[1]) < 0.9 else [1, 0, 0]
-        s = cross_vec3(axis, r)
-    s = normalize_vec3(s)
+    # Spec L2160-L2200: inputs are assumed unit and are not normalized.
+    r = forward
+    y = up
+    cross = cross_vec3(y, r)
+    if hypot(cross[0], cross[1], cross[2]) < 1e-5:
+        s = perpendicular_unit(r)  # colinear: any unit vector perpendicular to r
+    else:
+        s = normalize_or_zero(cross)
     t = cross_vec3(r, s)
     m00, m01, m02 = s[0], t[0], r[0]
     m10, m11, m12 = s[1], t[1], r[1]
@@ -399,10 +421,13 @@ def quat_from_up_forward(up: list, forward: list) -> list:
 
 
 def quat_angle_between(a: list, b: list) -> float:
-    qa = quat_normalize(a)
-    qb = quat_normalize(b)
-    dot = qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3]
-    return safe_acos(fmin(1, abs(dot))) * 2
+    # Spec L2002-L2038: 2 * acos(a . b); inputs are assumed unit and are not normalized.
+    dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]
+    if 1 < dot < 1 + 1e-6:
+        dot = 1.0  # absorb rounding of unit inputs
+    if -1 - 1e-6 < dot < -1:
+        dot = -1.0
+    return 2 * safe_acos(dot)
 
 
 def rotate_2d(v: list, angle: float) -> list:

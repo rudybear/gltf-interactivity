@@ -151,7 +151,8 @@ public static class M
     public static double[] Max(double[] a, double[] b) => Map2(a, b, Numeric.FMax);
     public static int MaxInt(int a, int b) => Math.Max(a, b);
 
-    public static double Clamp(double a, double b, double c) => Numeric.FMax(b, Numeric.FMin(c, a));
+    // Spec L759-L782: min(max(a, min(b, c)), max(b, c)) -- correct when b > c.
+    public static double Clamp(double a, double b, double c) => Numeric.FMin(Numeric.FMax(a, Numeric.FMin(b, c)), Numeric.FMax(b, c));
     public static double[] Clamp(double[] a, double[] b, double[] c)
     {
         var n = a.Length;
@@ -160,11 +161,11 @@ public static class M
         {
             var lo = i < b.Length ? b[i] : b[0];
             var hi = i < c.Length ? c[i] : c[0];
-            outArr[i] = Numeric.FMax(lo, Numeric.FMin(hi, a[i]));
+            outArr[i] = Clamp(a[i], lo, hi);
         }
         return outArr;
     }
-    public static int ClampInt(int a, int b, int c) => Math.Max(b, Math.Min(c, a));
+    public static int ClampInt(int a, int b, int c) => Math.Min(Math.Max(a, Math.Min(b, c)), Math.Max(b, c));
 
     // Spec L803: c has the same type as a and b; component-wise
     // out[i] = (1 - c[i]) * a[i] + c[i] * b[i]. NaN propagates (spec L470).
