@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { advanceTime, createRuntime } from "../src/interpreter.js";
+import { resolveGltfBuffers } from "../src/index.js";
 import { createEngine } from "../../runtime-lib/src/engine.js";
 import { BinBuilder, cubicRotationFixture, cubicTranslationFixture } from "../../kernel/test/animation-fixtures.js";
 
@@ -63,5 +64,55 @@ describe("compiled engine (runtime-lib) animation playback", () => {
       engine.advance(0.01);
     }
     expect(writes.length).toBeGreaterThan(count);
+  });
+});
+
+describe("animation data from every glTF buffer source", () => {
+  // Same clip as the CUBICSPLINE fixture, but the whole BIN lives in a `data:`
+  // URI (a .gltf with an embedded buffer) or in an external .bin loaded by the host.
+  const cases: Array<[string, (gltf: any, bin: Uint8Array) => Promise<Array<Uint8Array | null>>]> = [
+    [
+      "data: URI buffer",
+      async (gltf, bin) => {
+        gltf.buffers[0].uri = `data:application/octet-stream;base64,${Buffer.from(bin).toString("base64")}`;
+        return resolveGltfBuffers(gltf);
+      }
+    ],
+    [
+      "external .bin buffer",
+      async (gltf, bin) => {
+        gltf.buffers[0].uri = "anim.bin";
+        return resolveGltfBuffers(gltf, { loadExternal: async (uri) => (uri === "anim.bin" ? bin : null) });
+      }
+    ]
+  ];
+  for (const [name, prepare] of cases) {
+    it(`interpreter and compiled engine animate from a ${name}`, async () => {
+      const fx = cubicTranslationFixture();
+      const buffers = await prepare(fx.gltf, fx.bin);
+      expect(buffers[0]).not.toBeNull();
+      const runtime = createRuntime({}, fx.gltf, { buffers });
+      runtime.scheduler.startAnimation({ animationIndex: 0, startTime: 0, endTime: 2, speed: 1 });
+      advanceTime(runtime, 1);
+      runtime.gltf.nodes[0].translation.forEach((c: number) => expect(c).toBeCloseTo(4.25, 5));
+
+      const writes: Array<[string, number[]]> = [];
+      const engine = createEngine((rt) => {
+        rt.onStart(() => rt.animStart("/animations/0", 0, 2, 1));
+      })({ gltf: fx.gltf, buffers, onPointerSet: (pointer, value) => writes.push([pointer, value as number[]]) });
+      engine.start();
+      engine.advance(1);
+      expect(writes.at(-1)![0]).toBe("/nodes/0/translation");
+      writes.at(-1)![1].forEach((c) => expect(c).toBeCloseTo(4.25, 5));
+    });
+  }
+
+  it("without any buffer data the animation still plays but writes nothing", () => {
+    const fx = cubicTranslationFixture();
+    fx.gltf.buffers[0].uri = "missing.bin";
+    const runtime = createRuntime({}, fx.gltf, {});
+    runtime.scheduler.startAnimation({ animationIndex: 0, startTime: 0, endTime: 2, speed: 1 });
+    advanceTime(runtime, 1);
+    expect(runtime.gltf.nodes[0].translation).toBeUndefined();
   });
 });

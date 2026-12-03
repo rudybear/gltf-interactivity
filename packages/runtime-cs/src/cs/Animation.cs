@@ -243,6 +243,10 @@ public static class Animation
         public string Path = "";
         public int Node;
         public string Pointer = "";
+        // KHR_animation_pointer channel (target.path "pointer"): Object Model
+        // type of the target ("weights" for the float[] node weights); null
+        // for ordinary node-TRS/weights/visible channels.
+        public string? Ptype;
         public int LastKey;
     }
 
@@ -331,6 +335,10 @@ public static class Animation
         {
             return null;
         }
+        if (path == "pointer")
+        {
+            return BuildPointerChannelPlan(gltf, glbBin, cache, sampler, target);
+        }
         // glTF 2.1 `visible` target (STEP only, SCALAR uint8, nonzero = true):
         // skipped (counted) unless minVersion >= 2.1.
         var isVisible = path == "visible";
@@ -370,6 +378,167 @@ public static class Animation
         };
     }
 
+    // Components per Object Model value for the types a pointer channel can
+    // animate (KHR_animation_pointer "Output Accessor Type" table).
+    private static readonly Dictionary<string, int> PointerTypeWidth = new() { ["bool"] = 1, ["float"] = 1, ["float2"] = 2, ["float3"] = 3, ["float4"] = 4 };
+
+    // KHR_animation_pointer channel: target.path is "pointer", target.node is
+    // absent and the Object Model pointer sits in
+    // target.extensions.KHR_animation_pointer.pointer. It must resolve to a
+    // mutable property of a supported type whose enclosing object exists; the
+    // output accessor must match the type (bool: STEP + unsigned byte);
+    // anything else skips the channel. Mirrors kernel buildPointerChannelPlan.
+    private static ChannelPlan? BuildPointerChannelPlan(JsonNode? gltf, byte[]? glbBin, DocCache cache, JsonObject sampler, JsonObject target)
+    {
+        var pointer = JsonUtil.AsString(JsonUtil.GetChild(JsonUtil.GetChild(JsonUtil.GetChild(target, "extensions"), "KHR_animation_pointer"), "pointer"));
+        if (pointer == null || target.ContainsKey("node"))
+        {
+            return null;
+        }
+        var entry = Pointer.ResolveObjectModelEntry(gltf, pointer);
+        if (entry == null || entry.Access != "rw")
+        {
+            return null;
+        }
+        var isWeights = entry.Type == "float[]";
+        int typeWidth = 0;
+        if (!isWeights && !PointerTypeWidth.TryGetValue(entry.Type, out typeWidth))
+        {
+            return null;
+        }
+        // The enclosing object must exist (defaults only apply inside it).
+        var tokens = pointer.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        JsonNode? parent = gltf;
+        for (var i = 0; i < tokens.Length - 1; i++)
+        {
+            parent = parent == null ? null : JsonUtil.GetChild(parent, tokens[i]);
+        }
+        if (!(parent is JsonObject || parent is JsonArray) && !System.Text.RegularExpressions.Regex.IsMatch(pointer, @"/weights(/\d+)?$"))
+        {
+            return null;
+        }
+        var inIdx = JsonUtil.AsIndex(JsonUtil.GetChild(sampler, "input")) ?? -1;
+        var outIdx = JsonUtil.AsIndex(JsonUtil.GetChild(sampler, "output")) ?? -1;
+        var input = CachedAccessor(gltf, glbBin, cache, inIdx);
+        var output = CachedAccessor(gltf, glbBin, cache, outIdx);
+        if (input == null || output == null || input.Count == 0 || input.Comps != 1 || output.Comps != (isWeights ? 1 : typeWidth))
+        {
+            return null;
+        }
+        var interpolation = JsonUtil.AsString(JsonUtil.GetChild(sampler, "interpolation")) ?? "LINEAR";
+        var cubic = interpolation == "CUBICSPLINE";
+        var isBool = entry.Type == "bool";
+        if (isBool)
+        {
+            var accessors = JsonUtil.GetChild(gltf, "accessors") as JsonArray;
+            var acc = accessors != null && outIdx >= 0 && outIdx < accessors.Count ? accessors[outIdx] : null;
+            var ct = JsonUtil.AsIndex(JsonUtil.GetChild(acc, "componentType"));
+            if (interpolation != "STEP" || ct != 5121)
+            {
+                return null;
+            }
+        }
+        long valueCount = (long)input.Count * (cubic ? 3 : 1);
+        if (output.Data.Length == 0 || output.Data.Length % valueCount != 0)
+        {
+            return null;
+        }
+        var width = (int)(output.Data.Length / valueCount);
+        if (!isWeights && width != typeWidth)
+        {
+            return null;
+        }
+        return new ChannelPlan
+        {
+            Times = input.Data,
+            Values = output.Data,
+            Width = width,
+            Cubic = cubic,
+            Step = interpolation == "STEP",
+            Path = entry.Shape == "/nodes/#/rotation" ? "rotation" : "pointer",
+            Node = -1,
+            Pointer = pointer,
+            Ptype = isWeights ? "weights" : entry.Type,
+            LastKey = 0
+        };
+    }
+
+    // Writes a sampled pointer-channel value into the document: scalars as
+    // numbers, bool as a boolean, vectors / weights as arrays. Creates missing
+    // intermediate objects below the (already verified) enclosing object.
+    // Returns the written value (double / bool / double[]), or null.
+    private static object? WritePointerChannel(JsonNode? gltf, ChannelPlan channel, double[] sampled)
+    {
+        object value = channel.Ptype == "bool" ? (sampled.Length > 0 ? sampled[0] : 0.0) != 0.0
+            : channel.Ptype == "float" ? (sampled.Length > 0 ? sampled[0] : 0.0)
+            : sampled;
+        JsonNode? Node() => value is bool b ? JsonValue.Create(b) : value is double d ? JsonValue.Create(d) : JsonUtil.ToArray(sampled);
+        var tokens = channel.Pointer.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        JsonNode? cur = gltf;
+        for (var i = 0; i < tokens.Length - 1; i++)
+        {
+            var token = tokens[i];
+            if (token == "weights" && i + 2 == tokens.Length && JsonUtil.IsDigits(tokens[i + 1]) && cur is JsonObject node)
+            {
+                // `/nodes/N/weights/I`: element of the (possibly implicit) weights array.
+                if (node["weights"] is not JsonArray w)
+                {
+                    var nodeMesh = JsonUtil.AsIndex(JsonUtil.GetChild(node, "mesh"));
+                    var meshes = JsonUtil.GetChild(gltf, "meshes") as JsonArray;
+                    var mesh = nodeMesh.HasValue && meshes != null && nodeMesh.Value >= 0 && nodeMesh.Value < meshes.Count ? meshes[nodeMesh.Value] as JsonObject : null;
+                    w = new JsonArray();
+                    if (mesh?["weights"] is JsonArray mw)
+                    {
+                        foreach (var x in mw)
+                        {
+                            w.Add(x == null ? null : x.DeepClone());
+                        }
+                    }
+                    else
+                    {
+                        var count = mesh?["primitives"] is JsonArray prims && prims.Count > 0 && prims[0] is JsonObject p0 && p0["targets"] is JsonArray tg ? tg.Count : 0;
+                        for (var k = 0; k < count; k++)
+                        {
+                            w.Add(JsonValue.Create(0.0));
+                        }
+                    }
+                    node["weights"] = w;
+                }
+                var wi = int.Parse(tokens[i + 1]);
+                while (w.Count <= wi)
+                {
+                    w.Add(JsonValue.Create(0.0));
+                }
+                w[wi] = Node();
+                return value;
+            }
+            var child = JsonUtil.GetChild(cur, token);
+            if (child == null)
+            {
+                if (cur is not JsonObject co)
+                {
+                    return null;
+                }
+                child = new JsonObject();
+                co[token] = child;
+            }
+            cur = child;
+        }
+        if (cur is JsonObject lastObj)
+        {
+            lastObj[tokens[^1]] = Node();
+        }
+        else if (cur is JsonArray lastArr && JsonUtil.IsDigits(tokens[^1]) && int.Parse(tokens[^1]) < lastArr.Count)
+        {
+            lastArr[int.Parse(tokens[^1])] = Node();
+        }
+        else
+        {
+            return null;
+        }
+        return value;
+    }
+
     private static AnimationPlan GetAnimationPlan(JsonNode? gltf, byte[]? glbBin, DocCache cache, int animationIndex, JsonObject animation)
     {
         if (cache.Plans.TryGetValue(animationIndex, out var cached))
@@ -387,7 +556,8 @@ public static class Animation
                 var si = ch != null ? JsonUtil.AsIndex(JsonUtil.GetChild(ch, "sampler")) : null;
                 var sampler = si.HasValue && samplers != null && si.Value >= 0 && si.Value < samplers.Count ? samplers[si.Value] as JsonObject : null;
                 var target = ch != null ? JsonUtil.GetChild(ch, "target") as JsonObject : null;
-                if (sampler == null || target == null || JsonUtil.AsIndex(JsonUtil.GetChild(target, "node")) == null)
+                var isPointer = target != null && JsonUtil.AsString(JsonUtil.GetChild(target, "path")) == "pointer";
+                if (sampler == null || target == null || (JsonUtil.AsIndex(JsonUtil.GetChild(target, "node")) == null && !isPointer))
                 {
                     continue; // structurally invalid channel: ignored, not a data failure
                 }
@@ -610,6 +780,16 @@ public static class Animation
         bool wroteAny = false;
         foreach (var channel in plan.Channels)
         {
+            if (channel.Ptype != null)
+            {
+                var written = WritePointerChannel(gltf, channel, SampleChannel(channel, t));
+                if (written != null)
+                {
+                    onChannelWrite?.Invoke(channel.Pointer, written);
+                    wroteAny = true;
+                }
+                continue;
+            }
             var node = ArrayObj(gltf, "nodes", channel.Node);
             if (node == null)
             {

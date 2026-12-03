@@ -9,13 +9,24 @@
 // (no dependency on a "runtime" or "engine" shape).
 import { quatNormalize, quatSlerp } from "./math.js";
 import { core21Active } from "./object-model-21.js";
+import { resolveObjectModelEntry } from "./object-model-table.js";
 
 export type AccessorHost = {
   gltf: any;
   // Binary buffer chunk (GLB BIN) when available; sampling degrades
   // gracefully when it is null (accessor reads return null).
   glbBin: DataView | null;
+  // Resolved data of every glTF `buffers[i]`, indexed like the JSON array
+  // (GLB BIN chunk, `data:` URI payload or externally loaded .bin; see
+  // resolveGltfBuffers in buffers.ts). A null/missing entry falls back to
+  // `glbBin` for buffer 0 only. Optional: older hosts pass only `glbBin`.
+  buffers?: ReadonlyArray<DataView | null> | null;
 };
+
+// The bytes of glTF buffer `index` for this host, or null when unavailable.
+function bufferData(host: AccessorHost, index: number): DataView | null {
+  return host.buffers?.[index] ?? (index === 0 ? host.glbBin : null);
+}
 
 const ACCESSOR_COMPONENT_COUNTS: Record<string, number> = {
   SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT2: 4, MAT3: 9, MAT4: 16
@@ -70,8 +81,7 @@ function readComponent(bin: DataView, offset: number, componentType: number, nor
 // (animation accessors are never matrices).
 export function decodeAccessor(host: AccessorHost, accessorIndex: number): DecodedAccessor | null {
   const accessor = host.gltf?.accessors?.[accessorIndex];
-  const bin = host.glbBin;
-  if (!accessor || !bin) {
+  if (!accessor) {
     return null;
   }
   const comps = ACCESSOR_COMPONENT_COUNTS[accessor.type];
@@ -84,7 +94,8 @@ export function decodeAccessor(host: AccessorHost, accessorIndex: number): Decod
   const data = new Float32Array(count * comps);
   if (accessor.bufferView !== undefined) {
     const view = host.gltf?.bufferViews?.[accessor.bufferView];
-    if (!view) {
+    const bin = view ? bufferData(host, view.buffer ?? 0) : null;
+    if (!view || !bin) {
       return null;
     }
     const elementBytes = comps * compBytes;
@@ -110,18 +121,23 @@ export function decodeAccessor(host: AccessorHost, accessorIndex: number): Decod
     if (!Number.isInteger(n) || n < 0 || !idxBytes || !idxView || !valView) {
       return null;
     }
+    const idxBin = bufferData(host, idxView.buffer ?? 0);
+    const valBin = bufferData(host, valView.buffer ?? 0);
+    if (!idxBin || !valBin) {
+      return null;
+    }
     const idxBase = (idxView.byteOffset ?? 0) + (sparse.indices.byteOffset ?? 0);
     const valBase = (valView.byteOffset ?? 0) + (sparse.values.byteOffset ?? 0);
-    if (idxBase + n * idxBytes > bin.byteLength || valBase + n * comps * compBytes > bin.byteLength) {
+    if (idxBase + n * idxBytes > idxBin.byteLength || valBase + n * comps * compBytes > valBin.byteLength) {
       return null;
     }
     for (let s = 0; s < n; s += 1) {
-      const target = readComponent(bin, idxBase + s * idxBytes, idxType, false);
+      const target = readComponent(idxBin, idxBase + s * idxBytes, idxType, false);
       if (target >= count) {
         return null;
       }
       for (let j = 0; j < comps; j += 1) {
-        data[target * comps + j] = readComponent(bin, valBase + (s * comps + j) * compBytes, accessor.componentType, normalized);
+        data[target * comps + j] = readComponent(valBin, valBase + (s * comps + j) * compBytes, accessor.componentType, normalized);
       }
     }
   }
@@ -165,11 +181,15 @@ type ChannelPlan = {
   path: string;
   node: number;
   pointer: string;
+  // KHR_animation_pointer channel (target.path "pointer"): `ptype` is the
+  // Object Model type of the target ("weights" for the float[] node weights).
+  ptype: string | null;
   lastKey: number; // last-used keyframe index, fast path for monotonic playback
 };
 type AnimationPlan = { maxTime: number; channels: ChannelPlan[]; skipped: number };
 type DocCache = {
   bin: DataView | null;
+  buffers: ReadonlyArray<DataView | null> | null;
   accessors: unknown;
   animations: unknown;
   bufferViews: unknown;
@@ -190,12 +210,14 @@ function getDocCache(host: AccessorHost): DocCache | null {
   if (
     !cache ||
     cache.bin !== host.glbBin ||
+    cache.buffers !== (host.buffers ?? null) ||
     cache.accessors !== gltf.accessors ||
     cache.animations !== gltf.animations ||
     cache.bufferViews !== gltf.bufferViews
   ) {
     cache = {
       bin: host.glbBin,
+      buffers: host.buffers ?? null,
       accessors: gltf.accessors,
       animations: gltf.animations,
       bufferViews: gltf.bufferViews,
@@ -240,6 +262,9 @@ function buildChannelPlan(host: AccessorHost, cache: DocCache, animation: any, c
   if (typeof target.path !== "string") {
     return null;
   }
+  if (target.path === "pointer") {
+    return buildPointerChannelPlan(host, cache, sampler, target);
+  }
   // glTF 2.1 `visible` target (STEP only, SCALAR uint8, nonzero = true): only
   // honoured when the asset's minVersion >= 2.1; skipped (counted) otherwise.
   const isVisible = target.path === "visible";
@@ -269,8 +294,103 @@ function buildChannelPlan(host: AccessorHost, cache: DocCache, animation: any, c
     path: target.path,
     node: target.node,
     pointer: `/nodes/${target.node}/${target.path}`,
+    ptype: null,
     lastKey: 0
   };
+}
+
+// Components per Object Model value for the types a pointer channel can
+// animate (KHR_animation_pointer "Output Accessor Type" table; int and the
+// matrix types have no mutable property in the supported templates).
+const POINTER_TYPE_WIDTH: Record<string, number> = { bool: 1, float: 1, float2: 2, float3: 3, float4: 4 };
+
+// KHR_animation_pointer channel: `target.path` is "pointer", `target.node` is
+// absent and the Object Model pointer sits in
+// target.extensions.KHR_animation_pointer.pointer. The pointer must resolve to
+// a mutable property of a supported type whose enclosing object exists; the
+// output accessor must match the type (bool: STEP + unsigned byte); anything
+// else skips the channel.
+function buildPointerChannelPlan(host: AccessorHost, cache: DocCache, sampler: any, target: any): ChannelPlan | null {
+  const pointer = target.extensions?.KHR_animation_pointer?.pointer;
+  if (typeof pointer !== "string" || target.node !== undefined) {
+    return null;
+  }
+  const entry = resolveObjectModelEntry(host.gltf, pointer);
+  if (!entry || entry.access !== "rw") {
+    return null;
+  }
+  const isWeights = entry.type === "float[]";
+  if (!isWeights && POINTER_TYPE_WIDTH[entry.type] === undefined) {
+    return null;
+  }
+  // The enclosing object must exist (defaults only apply inside it).
+  const tokens = pointer.split("/").filter(Boolean);
+  let parent: any = host.gltf;
+  for (const token of tokens.slice(0, -1)) {
+    parent = parent === undefined || parent === null ? undefined : parent[token];
+  }
+  if ((parent === undefined || parent === null || typeof parent !== "object") && !/\/weights(\/\d+)?$/.test(pointer)) {
+    return null;
+  }
+  const input = cachedAccessor(host, cache, sampler.input);
+  const output = cachedAccessor(host, cache, sampler.output);
+  if (!input || !output || input.count === 0 || input.comps !== 1 || output.comps !== (isWeights ? 1 : POINTER_TYPE_WIDTH[entry.type] ?? 1)) {
+    return null;
+  }
+  const interpolation = sampler.interpolation ?? "LINEAR";
+  const cubic = interpolation === "CUBICSPLINE";
+  const isBool = entry.type === "bool";
+  if (isBool && (interpolation !== "STEP" || host.gltf?.accessors?.[sampler.output]?.componentType !== 5121)) {
+    return null;
+  }
+  const valueCount = input.count * (cubic ? 3 : 1);
+  if (output.data.length === 0 || output.data.length % valueCount !== 0) {
+    return null;
+  }
+  const width = output.data.length / valueCount;
+  if (!isWeights && width !== POINTER_TYPE_WIDTH[entry.type]) {
+    return null;
+  }
+  return {
+    times: input.data,
+    values: output.data,
+    width,
+    cubic,
+    step: interpolation === "STEP",
+    path: entry.shape === "/nodes/#/rotation" ? "rotation" : "pointer",
+    node: -1,
+    pointer,
+    ptype: isWeights ? "weights" : entry.type,
+    lastKey: 0
+  };
+}
+
+// Writes a sampled pointer-channel value into the document: scalars as
+// numbers, bool as a boolean, vectors / weights as arrays. Creates missing
+// intermediate objects below the (already verified) enclosing object.
+function writePointerChannel(gltf: any, channel: ChannelPlan, sampled: number[]): number[] | number | boolean | null {
+  const value: number[] | number | boolean =
+    channel.ptype === "bool" ? (sampled[0] ?? 0) !== 0 : channel.ptype === "float" ? sampled[0] ?? 0 : sampled;
+  const tokens = channel.pointer.split("/").filter(Boolean);
+  let cur: any = gltf;
+  for (let i = 0; i < tokens.length - 1; i += 1) {
+    const token = tokens[i];
+    if (token === "weights" && /^\d+$/.test(tokens[i + 1] ?? "") && i + 2 === tokens.length) {
+      // `/nodes/N/weights/I`: element of the (possibly implicit) weights array.
+      const node = cur;
+      if (!Array.isArray(node.weights)) {
+        const mesh = gltf.meshes?.[node.mesh];
+        const count = mesh?.primitives?.[0]?.targets?.length ?? 0;
+        node.weights = Array.isArray(mesh?.weights) ? [...mesh.weights] : new Array(count).fill(0);
+      }
+      node.weights[Number(tokens[i + 1])] = value;
+      return value;
+    }
+    cur[token] = cur[token] ?? {};
+    cur = cur[token];
+  }
+  cur[tokens[tokens.length - 1]] = value;
+  return value;
 }
 
 export function getAnimationTimeRange(host: AccessorHost, animationIndex: number): { min: number; max: number } {
@@ -329,7 +449,8 @@ function getAnimationPlan(host: AccessorHost, cache: DocCache, animationIndex: n
   plan = { maxTime: Number.isFinite(max) ? max : 0, channels: [], skipped: 0 };
   for (const channel of animation.channels ?? []) {
     const sampler = animation.samplers?.[channel.sampler];
-    if (!sampler || !channel.target || channel.target.node === undefined) {
+    const isPointer = channel.target?.path === "pointer";
+    if (!sampler || !channel.target || (channel.target.node === undefined && !isPointer)) {
       continue; // structurally invalid channel: ignored, not a data failure
     }
     const channelPlan = buildChannelPlan(host, cache, animation, channel);
@@ -446,7 +567,7 @@ export function applyAnimationAt(
   host: AccessorHost,
   animationIndex: number,
   requested: number,
-  onChannelWrite?: (pointer: string, value: number[] | boolean) => void
+  onChannelWrite?: (pointer: string, value: number[] | number | boolean) => void
 ): ApplyAnimationResult | null {
   const animation = host.gltf?.animations?.[animationIndex];
   if (!animation) {
@@ -460,6 +581,14 @@ export function applyAnimationAt(
   const t = effectiveAnimationTime(requested, plan.maxTime);
   let wroteAny = false;
   for (const channel of plan.channels) {
+    if (channel.ptype !== null) {
+      const written = writePointerChannel(host.gltf, channel, sampleChannel(channel, t));
+      if (written !== null) {
+        onChannelWrite?.(channel.pointer, written as number[] | boolean);
+        wroteAny = true;
+      }
+      continue;
+    }
     const node = host.gltf?.nodes?.[channel.node];
     if (!node) {
       continue;

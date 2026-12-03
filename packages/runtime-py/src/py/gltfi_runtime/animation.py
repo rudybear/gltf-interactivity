@@ -1,15 +1,18 @@
 # Animation sampling helpers, transcribed from packages/kernel/src/
-# animation.ts. `host` is a dict `{"gltf": <decoded JSON>, "glbBin": <bytes or
+# animation.ts (including KHR_animation_pointer `pointer` channels, which write
+# Object Model properties instead of node TRS/weights/visible). `host` is a dict `{"gltf": <decoded JSON>, "glbBin": <bytes or
 # None>}`. All glTF-JSON indices (accessor/animation/node index, ...) are
 # 0-based, matching both the glTF spec's own convention and Python's native
 # list indexing — no index-base conversion needed anywhere in this file
 # (unlike the Lua backend's animation.lua, which needs a "+1" at nearly every
 # line touching a decoded-JSON array).
 import math
+import re
 import struct
 
 from .kmath import quat_normalize, quat_slerp
 from .object_model_21 import core21_active
+from .pointer import resolve_object_model_entry
 
 _ACCESSOR_COMPONENT_COUNTS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16}
 
@@ -190,6 +193,8 @@ def _build_channel_plan(host: dict, cache: dict, animation: dict, channel: dict)
     target = channel["target"]
     if not isinstance(target.get("path"), str):
         return None
+    if target["path"] == "pointer":
+        return _build_pointer_channel_plan(host, cache, sampler, target)
     # glTF 2.1 `visible` target: STEP, only when minVersion >= 2.1.
     is_visible = target.get("path") == "visible"
     if is_visible and not core21_active(host.get("gltf")):
@@ -213,8 +218,121 @@ def _build_channel_plan(host: dict, cache: dict, animation: dict, channel: dict)
         "path": target["path"],
         "node": target["node"],
         "pointer": f"/nodes/{target['node']}/{target['path']}",
+        "ptype": None,
         "lastKey": 0,
     }
+
+
+# Components per Object Model value for the types a pointer channel animates.
+_POINTER_TYPE_WIDTH = {"bool": 1, "float": 1, "float2": 2, "float3": 3, "float4": 4}
+_WEIGHTS_TAIL = re.compile(r"/weights(/[0-9]+)?$")
+
+
+# KHR_animation_pointer channel (target.path "pointer", no node, pointer in
+# target.extensions.KHR_animation_pointer.pointer). Mirror of kernel
+# buildPointerChannelPlan: mutable supported-type property whose enclosing
+# object exists; accessor must match the type (bool: STEP + unsigned byte).
+def _build_pointer_channel_plan(host: dict, cache: dict, sampler: dict, target: dict):
+    ext = target.get("extensions")
+    ext = ext.get("KHR_animation_pointer") if isinstance(ext, dict) else None
+    pointer = ext.get("pointer") if isinstance(ext, dict) else None
+    if not isinstance(pointer, str) or target.get("node") is not None:
+        return None
+    gltf = host.get("gltf")
+    entry = resolve_object_model_entry(gltf, pointer)
+    if entry is None or entry["access"] != "rw":
+        return None
+    etype = entry["type"]
+    is_weights = etype == "float[]"
+    if not is_weights and etype not in _POINTER_TYPE_WIDTH:
+        return None
+    parent = gltf
+    for token in [x for x in pointer.split("/") if x][:-1]:
+        if isinstance(parent, dict):
+            parent = parent.get(token)
+        elif isinstance(parent, list) and token.isascii() and token.isdigit():
+            parent = _list_get(parent, int(token))
+        else:
+            parent = None
+    if not isinstance(parent, (dict, list)) and not _WEIGHTS_TAIL.search(pointer):
+        return None
+    inp = _cached_accessor(host, cache, sampler.get("input"))
+    out = _cached_accessor(host, cache, sampler.get("output"))
+    want = 1 if is_weights else _POINTER_TYPE_WIDTH[etype]
+    if not inp or not out or inp["count"] == 0 or inp["comps"] != 1 or out["comps"] != want:
+        return None
+    interpolation = sampler.get("interpolation") or "LINEAR"
+    cubic = interpolation == "CUBICSPLINE"
+    is_bool = etype == "bool"
+    if is_bool:
+        acc = _list_get(gltf.get("accessors"), sampler.get("output"))
+        if interpolation != "STEP" or not isinstance(acc, dict) or acc.get("componentType") != 5121:
+            return None
+    value_count = inp["count"] * (3 if cubic else 1)
+    n = len(out["data"])
+    if n == 0 or n % value_count != 0:
+        return None
+    width = n // value_count
+    if not is_weights and width != _POINTER_TYPE_WIDTH[etype]:
+        return None
+    return {
+        "times": inp["data"],
+        "values": out["data"],
+        "width": width,
+        "cubic": cubic,
+        "step": interpolation == "STEP",
+        "path": "rotation" if entry["shape"] == "/nodes/#/rotation" else "pointer",
+        "node": -1,
+        "pointer": pointer,
+        "ptype": "weights" if is_weights else etype,
+        "lastKey": 0,
+    }
+
+
+# Writes a sampled pointer-channel value: scalars as numbers, bool as bool,
+# vectors / weights as lists. Creates missing intermediate objects below the
+# (already verified) enclosing object.
+def _write_pointer_channel(gltf: dict, ch: dict, sampled: list):
+    ptype = ch["ptype"]
+    if ptype == "bool":
+        value = (sampled[0] if sampled else 0) != 0
+    elif ptype == "float":
+        value = sampled[0] if sampled else 0
+    else:
+        value = sampled
+    tokens = [x for x in ch["pointer"].split("/") if x]
+    cur = gltf
+    for i in range(len(tokens) - 1):
+        token = tokens[i]
+        nxt = tokens[i + 1]
+        if token == "weights" and nxt.isascii() and nxt.isdigit() and i + 2 == len(tokens):
+            node = cur
+            if not isinstance(node.get("weights"), list):
+                mesh = _list_get(gltf.get("meshes"), node.get("mesh"))
+                prims = mesh.get("primitives") if isinstance(mesh, dict) else None
+                prim = _list_get(prims, 0)
+                targets = prim.get("targets") if isinstance(prim, dict) else None
+                count = len(targets) if isinstance(targets, list) else 0
+                mw = mesh.get("weights") if isinstance(mesh, dict) else None
+                node["weights"] = list(mw) if isinstance(mw, list) else [0] * count
+            w = node["weights"]
+            idx = int(nxt)
+            while len(w) <= idx:
+                w.append(None)
+            w[idx] = value
+            return value
+        if isinstance(cur, list):
+            cur = cur[int(token)]
+        else:
+            if cur.get(token) is None:
+                cur[token] = {}
+            cur = cur[token]
+    last = tokens[-1]
+    if isinstance(cur, list):
+        cur[int(last)] = value
+    else:
+        cur[last] = value
+    return value
 
 
 def get_animation_time_range(host: dict, animation_index: int):
@@ -267,7 +385,8 @@ def _get_animation_plan(host: dict, cache: dict, animation_index: int, animation
     for channel in animation.get("channels") or []:
         sampler = _list_get(animation.get("samplers"), channel.get("sampler"))
         target = channel.get("target")
-        if not sampler or not target or target.get("node") is None:
+        is_pointer = isinstance(target, dict) and target.get("path") == "pointer"
+        if not sampler or not target or (target.get("node") is None and not is_pointer):
             continue
         cp = _build_channel_plan(host, cache, animation, channel)
         if cp:
@@ -346,7 +465,8 @@ def _sample_channel(plan: dict, t: float) -> list:
 
 
 # Samples animation `animation_index` at virtual-timeline position `requested`
-# and writes the channel values into host["gltf"]'s node objects, calling
+# and writes the channel values into host["gltf"]'s node objects (or, for
+# pointer channels, the targeted Object Model property), calling
 # `on_channel_write(pointer, value)` per channel. Returns None if the
 # animation doesn't exist, else {"t", "wroteAny", "skippedChannels"}.
 # Decoding/plan building happens once per document (see the cache above).
@@ -363,6 +483,12 @@ def apply_animation_at(host: dict, animation_index: int, requested: float, on_ch
     wrote_any = False
     nodes = gltf.get("nodes") or []
     for ch in plan["channels"]:
+        if ch["ptype"] is not None:
+            written = _write_pointer_channel(gltf, ch, _sample_channel(ch, t))
+            if on_channel_write:
+                on_channel_write(ch["pointer"], written)
+            wrote_any = True
+            continue
         node = _list_get(nodes, ch["node"])
         if node is None:
             continue

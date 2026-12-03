@@ -27,6 +27,7 @@
     "conf:roundtrip-py": "node packages/conformance/dist/run-roundtrip-py.js",
     "conf:roundtrip-cs": "node packages/conformance/dist/run-roundtrip-cs.js",
     "conf:gltf21": "node scripts/conf-gltf21.mjs",
+    "gen:om-table": "node scripts/gen-om-table.mjs",
     "gen:gltf21-conformance": "node scripts/gen-gltf21-conformance.mjs",
     "conf:roundtrip-gd": "node packages/conformance/dist/run-roundtrip-gd.js",
     "fuzz": "node packages/conformance/dist/fuzz.js",

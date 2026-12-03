@@ -8,7 +8,7 @@
 // KHR_interactivity host-fed / runtime virtual pointers (asset capabilities,
 // extension-enabled flags, runtime limits, active camera pose, animation
 // control state, delay/event reference validity).
-import { assetCapabilityVersion, canWritePointer, defaultValue, getAnimationTimeRange, isReadOnlyPointer, mat4Compose, mat4Mul, readActiveCameraPointer, resolveCore21Pointer } from "@gltfi/kernel";
+import { assetCapabilityVersion, canWritePointer, gateObjectModelGet, resolveOmRef, defaultValue, getAnimationTimeRange, isReadOnlyPointer, mat4Compose, mat4Mul, readActiveCameraPointer, resolveCore21Pointer } from "@gltfi/kernel";
 import type { ActiveCameraProjection } from "@gltfi/kernel";
 import type { ValueType } from "@gltfi/kernel";
 
@@ -610,8 +610,12 @@ export function ptrGet(host: PointerHost, pointer: string, args: Record<string, 
     }
     return { value: core21.value, isValid: true };
   }
+  const gate = gateObjectModelGet(host.gltf, resolved, type);
+  if (gate === null) {
+    return { value: defaultRaw(type), isValid: false };
+  }
   if (type === "ref") {
-    return resolvePointerRef(host.gltf, resolved);
+    return gate === "extras" ? resolvePointerRef(host.gltf, resolved) : resolveOmRef(host.gltf, resolved);
   }
   const { value, isValid } = resolvePointerValue(host.gltf, resolved);
   if (!isValid || !valueMatchesType(value, type)) {
@@ -643,7 +647,7 @@ export function ptrSet(host: PointerHost, pointer: string, args: Record<string, 
     return false;
   }
   // Spec pointer/set step 4 (see kernel pointer-write.ts).
-  if (!canWritePointer(resolved, type, (p) => resolvePointerValue(host.gltf, p))) {
+  if (!canWritePointer(resolved, type, (p) => resolvePointerValue(host.gltf, p), host.gltf)) {
     return false;
   }
   const ok = setPointerValue(host.gltf, resolved, value);
@@ -697,7 +701,7 @@ export function ptrInterpPrepare(
     return null;
   }
   const { value, isValid } = resolvePointerValue(host.gltf, resolved);
-  if (!isValid || !valueMatchesType(value, type) || isReadOnlyPointer(resolved)) {
+  if (!isValid || !valueMatchesType(value, type) || isReadOnlyPointer(resolved) || !canWritePointer(resolved, type, (p) => resolvePointerValue(host.gltf, p), host.gltf)) {
     return null;
   }
   const startValue = Array.isArray(value) ? value.map(Number) : [Number(value)];

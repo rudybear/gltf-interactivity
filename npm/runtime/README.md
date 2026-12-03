@@ -11,6 +11,12 @@ import { InteractivityRuntime, resolveGraph, type SceneAdapter } from "@gltfi/ru
 const graph = resolveGraph(gltf); // honors extensions.KHR_interactivity.graph (default 0)
 const runtime = new InteractivityRuntime(graph, gltf, glbBin);
 
+// .gltf with `data:` URIs or external .bin files: resolve every buffer first
+// (GLB BIN chunk, data URIs, and external files through your own loader).
+import { resolveGltfBuffers } from "@gltfi/runtime";
+const buffers = await resolveGltfBuffers(gltf, { glbBin, loadExternal: async (uri) => new Uint8Array(await (await fetch(new URL(uri, assetUrl))).arrayBuffer()) });
+const runtime2 = new InteractivityRuntime(graph, gltf, glbBin, { buffers });
+
 const adapter: SceneAdapter = {
   // Called for every pointer/set (and interpolation step), e.g. "/nodes/3/translation".
   applyPointer(pointer, value) { /* mirror the write into your scene */ }

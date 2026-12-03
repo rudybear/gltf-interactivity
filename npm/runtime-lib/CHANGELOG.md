@@ -1,4 +1,5 @@
 # Changelog
+- Object Model pointer fixes and KHR_animation_pointer playback in the compiled engines (read-only/unknown/out-of-range set -> `err`, get type check and reference resolution, pointer animation channels); `EngineOptions.buffers` takes the data of every glTF buffer (data URIs, external .bin). Same behaviour as `@gltfi/runtime` 0.3.0 (see its changelog).
 
 ## 0.3.0 - 2026-12-01
 

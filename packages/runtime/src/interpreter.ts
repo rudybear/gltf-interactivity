@@ -47,7 +47,10 @@ import {
   transformVec,
   valueToNumberArray,
   vectorSlerp,
+  bufferViewsOf,
   canWritePointer,
+  gateObjectModelGet,
+  resolveOmRef,
   readActiveCameraPointer,
   type ActiveCamera,
   type ActiveCameraProjection,
@@ -136,6 +139,9 @@ export type RuntimeGraph = {
   // Binary buffer chunk (GLB BIN) when available; animation sampler decoding
   // degrades gracefully when it is null (see readAccessorElements).
   glbBin: DataView | null;
+  // Resolved data of every glTF `buffers[i]` (see kernel buffers.ts); null
+  // when the host only supplied the GLB BIN chunk.
+  buffers: Array<DataView | null> | null;
   eventReceivers: Map<number, number[]>;
   randomState: number;
   stoppedEvents: Set<string>;
@@ -301,8 +307,8 @@ export function normalizeGraph(graph: Partial<Graph>): Graph {
 // rewrite): every one of these functions used to contain the full body
 // inline; the RuntimeGraph-specific bits (glbBin lookup, node/onPointerSet/
 // onDirty/animationRuntimes bookkeeping) are all that's left here.
-function accessorHost(runtime: RuntimeGraph): { gltf: any; glbBin: DataView | null } {
-  return { gltf: runtime.gltf, glbBin: runtime.glbBin };
+function accessorHost(runtime: RuntimeGraph): { gltf: any; glbBin: DataView | null; buffers: ReadonlyArray<DataView | null> | null } {
+  return { gltf: runtime.gltf, glbBin: runtime.glbBin, buffers: runtime.buffers };
 }
 
 function getAnimationTimeRange(runtime: RuntimeGraph, animationIndex: number): { min: number; max: number } {
@@ -1856,6 +1862,10 @@ function resolvePointerRef(data: any, resolved: string): { value: Value; isValid
   return { value: { type: "ref", data: [`/${collection}/${raw}`] }, isValid: true };
 }
 
+function toRefResult(result: { value: string; isValid: boolean }): { value: Value; isValid: boolean } {
+  return { value: { type: "ref", data: [result.value] }, isValid: result.isValid };
+}
+
 function parseAnimationRef(runtime: RuntimeGraph, input: Value): number | null {
   if (input.type !== "ref") {
     return null;
@@ -1898,7 +1908,12 @@ function handlePointerInterpolate(runtime: RuntimeGraph, nodeId: number, stack: 
     return false;
   }
   const { value: current, isValid } = resolvePointerValue(runtime.gltf, resolved);
-  if (!isValid || !pointerValueMatchesType(current, signature) || isReadOnlyPointer(resolved)) {
+  if (
+    !isValid ||
+    !pointerValueMatchesType(current, signature) ||
+    isReadOnlyPointer(resolved) ||
+    !canWritePointer(resolved, signature, (p) => resolvePointerValue(runtime.gltf, p), runtime.gltf)
+  ) {
     return false;
   }
   const duration = valueToNumberArray(getInput(runtime, nodeId, "duration", stack))[0] ?? 0;
@@ -1984,8 +1999,12 @@ function handlePointerGet(runtime: RuntimeGraph, nodeId: number, stack: Set<stri
     const raw = Array.isArray(core21.value) ? core21.value : [core21.value];
     return { value: toValue(signature, raw as Array<number | boolean>), isValid: true };
   }
+  const gate = gateObjectModelGet(runtime.gltf, resolved, signature);
+  if (gate === null) {
+    return { value: defaultValue(signature), isValid: false };
+  }
   if (signature === "ref") {
-    return resolvePointerRef(runtime.gltf, resolved);
+    return gate === "extras" ? resolvePointerRef(runtime.gltf, resolved) : toRefResult(resolveOmRef(runtime.gltf, resolved));
   }
   const { value, isValid } = resolvePointerValue(runtime.gltf, resolved);
   if (!isValid || !pointerValueMatchesType(value, signature)) {
@@ -2054,7 +2073,7 @@ function handlePointerSet(runtime: RuntimeGraph, nodeId: number, stack: Set<stri
   const normalized = signature === "bool" ? Boolean(value) : value;
   // Spec pointer/set step 4: unresolvable target, Object Model type
   // mismatch, or immutable property => `err` (see kernel pointer-write.ts).
-  if (!canWritePointer(resolved, signature, (p) => resolvePointerValue(runtime.gltf, p))) {
+  if (!canWritePointer(resolved, signature, (p) => resolvePointerValue(runtime.gltf, p), runtime.gltf)) {
     if (runtime.trace) {
       runtime.trace.push(-3000 - nodeId);
     }
@@ -2683,6 +2702,12 @@ export function createRuntime(
     // sampling; without it, animation control ops still track playhead state
     // and fire done flows, but skip writing sampled TRS/weights values.
     binary?: Uint8Array | ArrayBuffer | null;
+    // Resolved data of every glTF `buffers[i]` (index-aligned with the JSON
+    // array): covers .gltf assets with `data:` URIs or external .bin files
+    // that `binary` (GLB BIN = buffer 0) cannot. Build it with
+    // resolveGltfBuffers / resolveEmbeddedBuffers (@gltfi/kernel, re-exported
+    // from @gltfi/runtime). Missing entries fall back to `binary` for buffer 0.
+    buffers?: ReadonlyArray<Uint8Array | ArrayBuffer | null | undefined> | null;
     // Initial host-fed active camera (otherwise the activeCamera pointers
     // read NaN until the host calls InteractivityRuntime.setActiveCamera).
     activeCamera?: ActiveCamera | null;
@@ -2752,6 +2777,7 @@ export function createRuntime(
     animationRuntimes: new Map(),
     gltf: prepareGltfData(gltf),
     glbBin,
+    buffers: bufferViewsOf(options.buffers),
     eventReceivers,
     randomState: 123456789,
     stoppedEvents: new Set(),

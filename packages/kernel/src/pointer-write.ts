@@ -9,6 +9,8 @@
 // the property is not mutable, activate the `err` output flow".
 // Environment-neutral (no node/DOM imports).
 import { core21PointerInfo } from "./object-model-21.js";
+import { isExtrasPointer, resolveObjectModelEntry } from "./object-model-table.js";
+import type { OmEntry } from "./object-model-table.js";
 
 // Properties no graph may write: every KHR_interactivity virtual pointer
 // (asset capabilities, limits, activeCamera, animation state, delay/event
@@ -66,7 +68,8 @@ const OPTIONAL_PARENT_TOKENS = new Set(["pbrMetallicRoughness", "weights", "tran
 export function canWritePointer(
   resolved: string,
   signature: string,
-  resolve: (pointer: string) => { value: unknown; isValid: boolean }
+  resolve: (pointer: string) => { value: unknown; isValid: boolean },
+  gltf?: unknown
 ): boolean {
   if (isReadOnlyPointer(resolved)) {
     return false;
@@ -77,6 +80,15 @@ export function canWritePointer(
   const core21 = core21PointerInfo(resolved);
   if (core21) {
     return resolve(resolved).isValid && core21.type === signature;
+  }
+  // Object Model table (object-model-table.ts): the pointer must match a
+  // template, address existing array elements, be mutable and have exactly
+  // the configured type. Pointers into `extras` are left to the generic walk.
+  if (gltf !== undefined && !isExtrasPointer(resolved)) {
+    const entry = resolveObjectModelEntry(gltf, resolved);
+    if (!entry || entry.access !== "rw" || entry.type !== signature) {
+      return false;
+    }
   }
   const raw = resolved.split("/").filter(Boolean);
   // Every collection element / container above the target must exist
@@ -97,4 +109,23 @@ export function canWritePointer(
     return false;
   }
   return true;
+}
+
+// pointer/get gate (Specification.adoc pointer/get step 4): the table entry
+// the resolved pointer maps to, or null when the pointer cannot be resolved
+// (no template, index out of range) or the Object Model type differs from
+// the configured `signature`. Pointers into `extras` return "extras" so the
+// caller falls back to its generic walk.
+export function gateObjectModelGet(gltf: unknown, resolved: string, signature: string): OmEntry | "extras" | null {
+  if (isExtrasPointer(resolved)) {
+    return "extras";
+  }
+  const entry = resolveObjectModelEntry(gltf, resolved);
+  // Compatibility shim: the pinned Khronos corpus (CoreReadOnlyPointers_
+  // GetTests) still reads `/scene` as `int` (the scene index) although
+  // ObjectModel.adoc types it `ref`; keep that read valid, writes stay `ref`.
+  if (entry && entry.shape === "/scene" && signature === "int") {
+    return entry;
+  }
+  return entry && entry.type === signature ? entry : null;
 }

@@ -1,0 +1,31 @@
+{
+  "glbFileName": "om_animation_pointer.glb",
+  "name": "gltf21/om_animation_pointer",
+  "tests": [
+    {
+      "name": "gltf21/om_animation_pointer",
+      "description": "",
+      "entryPoints": [],
+      "subTests": [
+        {
+          "name": "roughness mid-animation is between keys",
+          "resultVarId": 0,
+          "successResultVarId": 0,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "pointer channels reach the last keyframe",
+          "resultVarId": 1,
+          "successResultVarId": 1,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        }
+      ]
+    }
+  ]
+}

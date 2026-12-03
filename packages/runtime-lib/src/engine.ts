@@ -27,6 +27,7 @@ import {
   type ActiveCameraProjection,
   applyAnimationAt,
   assertValidExtension,
+  bufferViewsOf,
   createScheduler,
   EventBus,
   isPublicEventId,
@@ -88,6 +89,9 @@ export type EngineOptions = {
   // flows, just skip writing sampled TRS/weights values (see
   // @gltfi/kernel's animation.ts's readAccessorElements doc comment).
   glbBin?: ArrayBuffer | Uint8Array | DataView | null;
+  // Resolved data of every glTF `buffers[i]` (index-aligned): .gltf assets with
+  // `data:` URIs or external .bin files; see resolveGltfBuffers in @gltfi/kernel.
+  buffers?: ReadonlyArray<ArrayBuffer | Uint8Array | DataView | null | undefined> | null;
   seed?: number;
   // The engine factory validates the document's `KHR_interactivity` extension
   // (when `gltf` carries one) per the spec's Validation section and throws
@@ -476,6 +480,7 @@ export function createEngine(setup: (rt: EngineBuilder) => void): EngineFactory 
       return chain;
     }
     const glbBin = normalizeGlbBin(options.glbBin);
+    const buffers = bufferViewsOf(options.buffers);
     let randomState = options.seed ?? DEFAULT_SEED;
     // Per-send-dispatch stop set, keyed by event ref string — see
     // EngineBuilder.stopPropagation's doc comment and interpreter.ts's
@@ -555,7 +560,7 @@ export function createEngine(setup: (rt: EngineBuilder) => void): EngineFactory 
         cont();
       },
       applyAnimationSample(animationIndex, requestedTime) {
-        const result = applyAnimationAt({ gltf, glbBin }, animationIndex, requestedTime, (pointer, value) => {
+        const result = applyAnimationAt({ gltf, glbBin, buffers }, animationIndex, requestedTime, (pointer, value) => {
           options.onPointerSet?.(pointer, value);
         });
         if (!result) {

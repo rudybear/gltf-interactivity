@@ -846,6 +846,211 @@ function flowDefaultGraph() {
   return built;
 }
 
+
+// ---------------------------------------------------------------------------
+// Object Model pointer regression suites (read-only set, valid primitive and
+// light references, out-of-range indices, type mismatch, unknown properties,
+// and KHR_animation_pointer channels). Spec: Specification.adoc pointer/get
+// l.4094-4112 and pointer/set l.4140-4160, ObjectModel.adoc basics 7 and 8.
+// ---------------------------------------------------------------------------
+function omBase() {
+  return {
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [
+      { name: "root", mesh: 0, children: [1], extensions: { KHR_lights_punctual: { light: 0 }, KHR_node_visibility: { visible: true } } },
+      { name: "child", matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] }
+    ],
+    cameras: [{ type: "perspective", perspective: { yfov: 0.8, znear: 0.1, zfar: 100, aspectRatio: 1.5 } }],
+    meshes: [{ primitives: [{ attributes: {}, material: 0 }, { attributes: {} }] }],
+    materials: [
+      {
+        name: "m0",
+        doubleSided: true,
+        pbrMetallicRoughness: { baseColorFactor: [1, 0, 0, 1], roughnessFactor: 0 },
+        extensions: { KHR_materials_clearcoat: { clearcoatFactor: 0 } }
+      }
+    ]
+  };
+}
+const OM_EXT_USED = ["KHR_interactivity", "KHR_lights_punctual", "KHR_node_visibility", "KHR_materials_clearcoat", "KHR_animation_pointer"];
+function omLights() {
+  return { KHR_lights_punctual: { lights: [{ type: "point", intensity: 2 }] } };
+}
+
+function omPointersGraph() {
+  return makeGraph((g) => {
+    const I = (v) => g.lit("int", v);
+    // read-only set -> err, property unchanged
+    g.checkSet("set err: read-only node matrix", "/nodes/[n]/matrix", "float4x4", [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 5, 5, 1], { params: { n: I(1) }, expectErr: true });
+    g.checkSet("set err: read-only doubleSided (unchanged)", "/materials/[m]/doubleSided", "bool", false, {
+      params: { m: I(0) }, expectErr: true, then: { pointer: "/materials/[m]/doubleSided", sig: "bool", value: true }
+    });
+    g.checkSet("set err: read-only nodes.length", "/nodes.length", "int", 5, { expectErr: true });
+    g.checkSet("set err: read-only globalMatrix", "/nodes/[n]/globalMatrix", "float4x4", [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], { params: { n: I(0) }, expectErr: true });
+    g.checkSet("set err: read-only node mesh ref", "/nodes/[n]/mesh", "ref", "/meshes/0", { params: { n: I(0) }, expectErr: true });
+    g.checkSet("set ok: writable translation", "/nodes/[n]/translation", "float3", [1, 2, 3], { params: { n: I(0) }, then: { pointer: "/nodes/[n]/translation", sig: "float3", value: [1, 2, 3] } });
+    g.checkSet("set ok: writable clearcoatFactor", "/materials/[m]/extensions/KHR_materials_clearcoat/clearcoatFactor", "float", 0.25, {
+      params: { m: I(0) }, then: { pointer: "/materials/[m]/extensions/KHR_materials_clearcoat/clearcoatFactor", sig: "float", value: 0.25 }
+    });
+    // unknown / unresolvable property -> err
+    g.checkSet("set err: unknown node property", "/nodes/[n]/foo", "float", 1, { params: { n: I(0) }, expectErr: true });
+    g.checkSet("set err: unknown material property", "/materials/[m]/notAProperty", "float", 1, { params: { m: I(0) }, expectErr: true });
+    g.checkSet("set err: unknown root property", "/foo/0/bar", "float", 1, { expectErr: true });
+    g.checkSet("set err: property of a missing array element", "/nodes/[n]/translation", "float3", [1, 1, 1], { params: { n: I(99) }, expectErr: true });
+    g.checkSet("set err: mesh weights not an object model pointer", "/meshes/[m]/weights/0", "float", 1, { params: { m: I(0) }, expectErr: true });
+    g.checkSet("set err: node weights float[]", "/nodes/[n]/weights", "float", 1, { params: { n: I(0) }, expectErr: true });
+    g.checkGet("get invalid: unknown node property", "/nodes/[n]/foo", "float", { valid: false }, { n: I(0) });
+    g.checkGet("get invalid: unknown root property", "/foo/0/bar", "float", { valid: false });
+    // valid references: mesh primitives, material, light
+    g.checkGet("get ref: mesh primitive", "/meshes/[m]/primitives/[p]", "ref", { valid: true }, { m: I(0), p: I(0) });
+    {
+      const mat = g.get("/meshes/[m]/primitives/[p]/material", "ref", { m: I(0), p: I(0) });
+      const ds = g.get("/materials/{x}/doubleSided", "bool", { x: g.out(mat) });
+      g.pass("ref chain: primitive -> material -> doubleSided", g.and([g.out(mat, "isValid"), g.out(ds, "isValid"), g.bin("math/eq", g.out(ds), g.lit("bool", true))]));
+    }
+    {
+      const mesh = g.get("/meshes/[m]", "ref", { m: I(0) });
+      const prim = g.get("/meshes/{m}/primitives/[p]", "ref", { m: g.out(mesh), p: I(1) });
+      const both = g.get("/meshes/{m}/primitives/{p}", "ref", { m: g.out(mesh), p: g.out(prim) });
+      g.pass("ref: /meshes/{m}/primitives/{p} with two references", g.and([g.out(mesh, "isValid"), g.out(prim, "isValid"), g.out(both, "isValid")]));
+      const noMat = g.get("/meshes/{m}/primitives/{p}/material", "ref", { m: g.out(mesh), p: g.out(prim) });
+      g.pass("ref: primitive without material has no material reference", g.not(g.out(noMat, "isValid")));
+    }
+    g.checkGet("get ref: node light", "/nodes/[n]/extensions/KHR_lights_punctual/light", "ref", { valid: true }, { n: I(0) });
+    {
+      const light = g.get("/nodes/[n]/extensions/KHR_lights_punctual/light", "ref", { n: I(0) });
+      const intensity = g.get("/extensions/KHR_lights_punctual/lights/{l}/intensity", "float", { l: g.out(light) });
+      g.pass("light intensity through node light reference", g.and([g.out(intensity, "isValid"), g.near(g.out(intensity), 2)]));
+    }
+    g.checkGet("get invalid: node without light", "/nodes/[n]/extensions/KHR_lights_punctual/light", "ref", { valid: false }, { n: I(1) });
+    // out-of-range indices are invalid
+    g.checkGet("oor: /nodes/[n] ref", "/nodes/[n]", "ref", { valid: false }, { n: I(99) });
+    g.checkGet("oor: /nodes/[n] ref equal to length", "/nodes/[n]", "ref", { valid: false }, { n: I(2) });
+    g.checkGet("in range: last node ref", "/nodes/[n]", "ref", { valid: true }, { n: I(1) });
+    g.checkGet("oor: /materials/[m] ref", "/materials/[m]", "ref", { valid: false }, { m: I(1) });
+    g.checkGet("oor: /meshes/[m] ref", "/meshes/[m]", "ref", { valid: false }, { m: I(7) });
+    g.checkGet("oor: /cameras/[c] ref", "/cameras/[c]", "ref", { valid: false }, { c: I(1) });
+    g.checkGet("oor: /scenes/[s] ref", "/scenes/[s]", "ref", { valid: false }, { s: I(1) });
+    g.checkGet("oor: /meshes/[m]/primitives/[p] ref", "/meshes/[m]/primitives/[p]", "ref", { valid: false }, { m: I(0), p: I(2) });
+    g.checkGet("oor: primitive of a missing mesh", "/meshes/[m]/primitives/[p]", "ref", { valid: false }, { m: I(3), p: I(0) });
+    g.checkGet("oor: /nodes/[n]/children/[c] ref", "/nodes/[n]/children/[c]", "ref", { valid: false }, { n: I(0), c: I(1) });
+    g.checkGet("in range: child ref", "/nodes/[n]/children/[c]", "ref", { valid: true }, { n: I(0), c: I(0) });
+    g.checkGet("oor: /scenes/[s]/nodes/[i] ref", "/scenes/[s]/nodes/[i]", "ref", { valid: false }, { s: I(0), i: I(3) });
+    g.checkGet("oor: light ref", "/extensions/KHR_lights_punctual/lights/[l]", "ref", { valid: false }, { l: I(1) });
+    g.checkGet("oor: animations ref (no animations)", "/animations/[a]", "ref", { valid: false }, { a: I(0) });
+    g.checkGet("oor: translation of missing node", "/nodes/[n]/translation", "float3", { valid: false }, { n: I(2) });
+    g.checkGet("oor: material factor of missing material", "/materials/[m]/pbrMetallicRoughness/roughnessFactor", "float", { valid: false }, { m: I(5) });
+    // type mismatch is invalid
+    g.checkGet("nodes.length as int", "/nodes.length", "int", { valid: true, value: 2 });
+    g.checkGet("type mismatch: nodes.length as float", "/nodes.length", "float", { valid: false });
+    g.checkGet("type mismatch: doubleSided as int", "/materials/[m]/doubleSided", "int", { valid: false }, { m: I(0) });
+    g.checkGet("type mismatch: translation as float4", "/nodes/[n]/translation", "float4", { valid: false }, { n: I(0) });
+    g.checkGet("type mismatch: roughnessFactor as int", "/materials/[m]/pbrMetallicRoughness/roughnessFactor", "int", { valid: false }, { m: I(0) });
+    g.checkGet("type mismatch: node mesh as int", "/nodes/[n]/mesh", "int", { valid: false }, { n: I(0) });
+    g.checkGet("type mismatch: children.length as float", "/nodes/[n]/children.length", "float", { valid: false }, { n: I(0) });
+  }, 1);
+}
+
+// Animation with KHR_animation_pointer channels over 2 keys (t=0, t=1):
+// material baseColorFactor (LINEAR float4), a KHR_materials_clearcoat factor
+// (LINEAR float), roughnessFactor (LINEAR, checked mid-way), a node
+// translation (LINEAR float3), a KHR_node_visibility bool (STEP, ubyte).
+function omAnimationGraph() {
+  return makeGraph((g) => {
+    const I = (v) => g.lit("int", v);
+    const animRef = g.get("/animations/[a]", "ref", { a: I(0) });
+    const startNode = g.node("animation/start", {
+      values: { animation: g.out(animRef), startTime: g.lit("float", 0), endTime: g.lit("float", 1), speed: g.lit("float", 1) }
+    });
+    g.push(startNode);
+    const mkId = (name) => {
+      const id = g.variable(`HasPassed_${name}`, "bool", false);
+      g.subTests.push({ name, resultVarId: id, successResultVarId: id, resultVarType: "bool", expectedResultValue: [true] });
+      return id;
+    };
+    const midId = mkId("roughness mid-animation is between keys");
+    const delay = g.node("flow/setDelay", { values: { duration: g.lit("float", 0.5) } });
+    g.link({ node: startNode, socket: "out" }, delay);
+    const mid = g.get("/materials/[m]/pbrMetallicRoughness/roughnessFactor", "float", { m: I(0) });
+    const midExpr = g.and([g.out(mid, "isValid"), g.bin("math/gt", g.out(mid), g.lit("float", 0.2)), g.bin("math/lt", g.out(mid), g.lit("float", 0.9))]);
+    g.link({ node: delay, socket: "done" }, g.node("variable/set", { config: { variables: [midId] }, values: { [midId]: midExpr } }));
+    const endId = mkId("pointer channels reach the last keyframe");
+    const checks = [];
+    const baseColor = g.get("/materials/[m]/pbrMetallicRoughness/baseColorFactor", "float4", { m: I(0) });
+    checks.push(g.out(baseColor, "isValid"), g.valueIs(baseColor, "float4", [0, 0, 1, 1]));
+    const clearcoat = g.get("/materials/[m]/extensions/KHR_materials_clearcoat/clearcoatFactor", "float", { m: I(0) });
+    checks.push(g.out(clearcoat, "isValid"), g.valueIs(clearcoat, "float", 0.8));
+    const rough = g.get("/materials/[m]/pbrMetallicRoughness/roughnessFactor", "float", { m: I(0) });
+    checks.push(g.out(rough, "isValid"), g.valueIs(rough, "float", 1));
+    const translation = g.get("/nodes/[n]/translation", "float3", { n: I(1) });
+    checks.push(g.out(translation, "isValid"), g.valueIs(translation, "float3", [3, 0, 0]));
+    const visible = g.get("/nodes/[n]/extensions/KHR_node_visibility/visible", "bool", { n: I(0) });
+    checks.push(g.out(visible, "isValid"), g.valueIs(visible, "bool", false));
+    g.link({ node: startNode, socket: "done" }, g.node("variable/set", { config: { variables: [endId] }, values: { [endId]: g.and(checks) } }));
+  }, 2.5);
+}
+
+function omAnimationAsset(header) {
+  const f32 = (arr) => arr.flatMap((x) => [...new Uint8Array(new Float32Array([x]).buffer)]);
+  const bytes = [];
+  const views = [];
+  const accessors = [];
+  const add = (data, accessor) => {
+    while (bytes.length % 4) bytes.push(0);
+    views.push({ buffer: 0, byteOffset: bytes.length, byteLength: data.length });
+    bytes.push(...data);
+    accessors.push({ bufferView: views.length - 1, ...accessor });
+  };
+  add(f32([0, 1]), { componentType: 5126, count: 2, type: "SCALAR", min: [0], max: [1] }); // 0 input
+  add(f32([1, 0, 0, 1, 0, 0, 1, 1]), { componentType: 5126, count: 2, type: "VEC4" }); // 1 baseColor
+  add(f32([0, 0.8]), { componentType: 5126, count: 2, type: "SCALAR" }); // 2 clearcoat
+  add(f32([0, 1]), { componentType: 5126, count: 2, type: "SCALAR" }); // 3 roughness
+  add(f32([0, 0, 0, 3, 0, 0]), { componentType: 5126, count: 2, type: "VEC3" }); // 4 translation
+  add([1, 0], { componentType: 5121, count: 2, type: "SCALAR" }); // 5 visible (ubyte)
+  const ptr = (pointer) => ({ path: "pointer", extensions: { KHR_animation_pointer: { pointer } } });
+  const chan = (sampler, pointer) => ({ sampler, target: ptr(pointer) });
+  const lin = (output) => ({ input: 0, output, interpolation: "LINEAR" });
+  const { graph, subTests } = omAnimationGraph();
+  const bin = Uint8Array.from(bytes);
+  const json = {
+    asset: { generator: "gltf-interactivity gen-gltf21-conformance", ...header },
+    extensionsUsed: OM_EXT_USED,
+    ...omBase(),
+    buffers: [{ byteLength: bin.length }],
+    bufferViews: views,
+    accessors,
+    animations: [
+      {
+        samplers: [lin(1), lin(2), lin(3), lin(4), { input: 0, output: 5, interpolation: "STEP" }],
+        channels: [
+          chan(0, "/materials/0/pbrMetallicRoughness/baseColorFactor"),
+          chan(1, "/materials/0/extensions/KHR_materials_clearcoat/clearcoatFactor"),
+          chan(2, "/materials/0/pbrMetallicRoughness/roughnessFactor"),
+          chan(3, "/nodes/1/translation"),
+          chan(4, "/nodes/0/extensions/KHR_node_visibility/visible")
+        ]
+      }
+    ],
+    extensions: { ...omLights(), KHR_interactivity: { graphs: [graph], graph: 0 } }
+  };
+  return { json, bin, subTests };
+}
+
+function omPointersAsset(header) {
+  const { graph, subTests } = omPointersGraph();
+  return {
+    json: {
+      asset: { generator: "gltf-interactivity gen-gltf21-conformance", ...header },
+      extensionsUsed: OM_EXT_USED.filter((e) => e !== "KHR_animation_pointer"),
+      ...omBase(),
+      extensions: { ...omLights(), KHR_interactivity: { graphs: [graph], graph: 0 } }
+    },
+    bin: null,
+    subTests
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Assets
 // ---------------------------------------------------------------------------
@@ -886,7 +1091,9 @@ const SUITE = [
   { name: "math_clamp_edges", ...pointerAsset({ version: "2.0" }, clampGraph()) },
   { name: "math_inverse_edges", ...pointerAsset({ version: "2.0" }, inverseGraph()) },
   { name: "math_degenerate_inputs", ...pointerAsset({ version: "2.0" }, degenerateGraph()) },
-  { name: "flow_default_socket", ...pointerAsset({ version: "2.0" }, flowDefaultGraph()) }
+  { name: "flow_default_socket", ...pointerAsset({ version: "2.0" }, flowDefaultGraph()) },
+  { name: "om_pointers", ...omPointersAsset({ version: "2.0" }) },
+  { name: "om_animation_pointer", ...omAnimationAsset({ version: "2.0" }) }
 ];
 
 // ---------------------------------------------------------------------------

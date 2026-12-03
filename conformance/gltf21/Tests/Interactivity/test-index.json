@@ -75,5 +75,19 @@
       "glTF-Binary": "flow_default_socket.glb",
       "test-Json": "flow_default_socket.json"
     }
+  },
+  {
+    "name": "gltf21/om_pointers",
+    "variants": {
+      "glTF-Binary": "om_pointers.glb",
+      "test-Json": "om_pointers.json"
+    }
+  },
+  {
+    "name": "gltf21/om_animation_pointer",
+    "variants": {
+      "glTF-Binary": "om_animation_pointer.glb",
+      "test-Json": "om_animation_pointer.json"
+    }
   }
 ]

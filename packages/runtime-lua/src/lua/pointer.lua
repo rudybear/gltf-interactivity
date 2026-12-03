@@ -4,6 +4,8 @@
 -- property/array traversal, TRS defaults, node matrix/globalMatrix (get +
 -- set), morph-target weights (get + set), ref-typed sibling-collection
 -- reads, and the KHR_interactivity host-fed/runtime virtual pointers.
+-- pointer/get, pointer/set and pointer/interpolate are additionally gated by
+-- the Object Model table (OM_TABLE_ROWS; see ptr_resolveObjectModelEntry).
 --
 -- Every function here is a plain global (no Lua module system — this file
 -- is concatenated into one chunk with the rest of runtime-lua; see
@@ -24,6 +26,148 @@
 local function ptr_decodeToken(token)
   return token:gsub("~1", "/"):gsub("~0", "~")
 end
+
+-- Object Model pointer table (generated from packages/kernel/src/object-model-table.ts by
+-- scripts/gen-om-table.mjs; rows are "shape|type|access", `#` = any index segment).
+-- BEGIN GENERATED OM TABLE
+local OM_TABLE_ROWS = {
+  "/animations.length|int|ro",
+  "/animations/#|ref|ro",
+  "/cameras.length|int|ro",
+  "/cameras/#|ref|ro",
+  "/cameras/#/orthographic/xmag|float|rw",
+  "/cameras/#/orthographic/ymag|float|rw",
+  "/cameras/#/orthographic/zfar|float|rw",
+  "/cameras/#/orthographic/znear|float|rw",
+  "/cameras/#/perspective/aspectRatio|float|rw",
+  "/cameras/#/perspective/yfov|float|rw",
+  "/cameras/#/perspective/zfar|float|rw",
+  "/cameras/#/perspective/znear|float|rw",
+  "/extensions/KHR_lights_punctual/lights.length|int|ro",
+  "/extensions/KHR_lights_punctual/lights/#|ref|ro",
+  "/extensions/KHR_lights_punctual/lights/#/color|float3|rw",
+  "/extensions/KHR_lights_punctual/lights/#/intensity|float|rw",
+  "/extensions/KHR_lights_punctual/lights/#/range|float|rw",
+  "/extensions/KHR_lights_punctual/lights/#/spot/innerConeAngle|float|rw",
+  "/extensions/KHR_lights_punctual/lights/#/spot/outerConeAngle|float|rw",
+  "/materials.length|int|ro",
+  "/materials/#|ref|ro",
+  "/materials/#/alphaCutoff|float|rw",
+  "/materials/#/doubleSided|bool|ro",
+  "/materials/#/emissiveFactor|float3|rw",
+  "/materials/#/emissiveTexture/extensions/KHR_texture_transform/offset|float2|rw",
+  "/materials/#/emissiveTexture/extensions/KHR_texture_transform/rotation|float|rw",
+  "/materials/#/emissiveTexture/extensions/KHR_texture_transform/scale|float2|rw",
+  "/materials/#/extensions/KHR_materials_anisotropy/anisotropyRotation|float|rw",
+  "/materials/#/extensions/KHR_materials_anisotropy/anisotropyStrength|float|rw",
+  "/materials/#/extensions/KHR_materials_anisotropy/anisotropyTexture/extensions/KHR_texture_transform/offset|float2|rw",
+  "/materials/#/extensions/KHR_materials_anisotropy/anisotropyTexture/extensions/KHR_texture_transform/rotation|float|rw",
+  "/materials/#/extensions/KHR_materials_anisotropy/anisotropyTexture/extensions/KHR_texture_transform/scale|float2|rw",
+  "/materials/#/extensions/KHR_materials_clearcoat/clearcoatFactor|float|rw",
+  "/materials/#/extensions/KHR_materials_clearcoat/clearcoatNormalTexture/extensions/KHR_texture_transform/offset|float2|rw",
+  "/materials/#/extensions/KHR_materials_clearcoat/clearcoatNormalTexture/extensions/KHR_texture_transform/rotation|float|rw",
+  "/materials/#/extensions/KHR_materials_clearcoat/clearcoatNormalTexture/extensions/KHR_texture_transform/scale|float2|rw",
+  "/materials/#/extensions/KHR_materials_clearcoat/clearcoatNormalTexture/scale|float|rw",
+  "/materials/#/extensions/KHR_materials_clearcoat/clearcoatRoughnessFactor|float|rw",
+  "/materials/#/extensions/KHR_materials_clearcoat/clearcoatRoughnessTexture/extensions/KHR_texture_transform/offset|float2|rw",
+  "/materials/#/extensions/KHR_materials_clearcoat/clearcoatRoughnessTexture/extensions/KHR_texture_transform/rotation|float|rw",
+  "/materials/#/extensions/KHR_materials_clearcoat/clearcoatRoughnessTexture/extensions/KHR_texture_transform/scale|float2|rw",
+  "/materials/#/extensions/KHR_materials_clearcoat/clearcoatTexture/extensions/KHR_texture_transform/offset|float2|rw",
+  "/materials/#/extensions/KHR_materials_clearcoat/clearcoatTexture/extensions/KHR_texture_transform/rotation|float|rw",
+  "/materials/#/extensions/KHR_materials_clearcoat/clearcoatTexture/extensions/KHR_texture_transform/scale|float2|rw",
+  "/materials/#/extensions/KHR_materials_dispersion/dispersion|float|rw",
+  "/materials/#/extensions/KHR_materials_emissive_strength/emissiveStrength|float|rw",
+  "/materials/#/extensions/KHR_materials_ior/ior|float|rw",
+  "/materials/#/extensions/KHR_materials_iridescence/iridescenceFactor|float|rw",
+  "/materials/#/extensions/KHR_materials_iridescence/iridescenceIor|float|rw",
+  "/materials/#/extensions/KHR_materials_iridescence/iridescenceTexture/extensions/KHR_texture_transform/offset|float2|rw",
+  "/materials/#/extensions/KHR_materials_iridescence/iridescenceTexture/extensions/KHR_texture_transform/rotation|float|rw",
+  "/materials/#/extensions/KHR_materials_iridescence/iridescenceTexture/extensions/KHR_texture_transform/scale|float2|rw",
+  "/materials/#/extensions/KHR_materials_iridescence/iridescenceThicknessMaximum|float|rw",
+  "/materials/#/extensions/KHR_materials_iridescence/iridescenceThicknessMinimum|float|rw",
+  "/materials/#/extensions/KHR_materials_iridescence/iridescenceThicknessTexture/extensions/KHR_texture_transform/offset|float2|rw",
+  "/materials/#/extensions/KHR_materials_iridescence/iridescenceThicknessTexture/extensions/KHR_texture_transform/rotation|float|rw",
+  "/materials/#/extensions/KHR_materials_iridescence/iridescenceThicknessTexture/extensions/KHR_texture_transform/scale|float2|rw",
+  "/materials/#/extensions/KHR_materials_sheen/sheenColorFactor|float3|rw",
+  "/materials/#/extensions/KHR_materials_sheen/sheenColorTexture/extensions/KHR_texture_transform/offset|float2|rw",
+  "/materials/#/extensions/KHR_materials_sheen/sheenColorTexture/extensions/KHR_texture_transform/rotation|float|rw",
+  "/materials/#/extensions/KHR_materials_sheen/sheenColorTexture/extensions/KHR_texture_transform/scale|float2|rw",
+  "/materials/#/extensions/KHR_materials_sheen/sheenRoughnessFactor|float|rw",
+  "/materials/#/extensions/KHR_materials_sheen/sheenRoughnessTexture/extensions/KHR_texture_transform/offset|float2|rw",
+  "/materials/#/extensions/KHR_materials_sheen/sheenRoughnessTexture/extensions/KHR_texture_transform/rotation|float|rw",
+  "/materials/#/extensions/KHR_materials_sheen/sheenRoughnessTexture/extensions/KHR_texture_transform/scale|float2|rw",
+  "/materials/#/extensions/KHR_materials_specular/specularColorFactor|float3|rw",
+  "/materials/#/extensions/KHR_materials_specular/specularColorTexture/extensions/KHR_texture_transform/offset|float2|rw",
+  "/materials/#/extensions/KHR_materials_specular/specularColorTexture/extensions/KHR_texture_transform/rotation|float|rw",
+  "/materials/#/extensions/KHR_materials_specular/specularColorTexture/extensions/KHR_texture_transform/scale|float2|rw",
+  "/materials/#/extensions/KHR_materials_specular/specularFactor|float|rw",
+  "/materials/#/extensions/KHR_materials_specular/specularTexture/extensions/KHR_texture_transform/offset|float2|rw",
+  "/materials/#/extensions/KHR_materials_specular/specularTexture/extensions/KHR_texture_transform/rotation|float|rw",
+  "/materials/#/extensions/KHR_materials_specular/specularTexture/extensions/KHR_texture_transform/scale|float2|rw",
+  "/materials/#/extensions/KHR_materials_transmission/transmissionFactor|float|rw",
+  "/materials/#/extensions/KHR_materials_transmission/transmissionTexture/extensions/KHR_texture_transform/offset|float2|rw",
+  "/materials/#/extensions/KHR_materials_transmission/transmissionTexture/extensions/KHR_texture_transform/rotation|float|rw",
+  "/materials/#/extensions/KHR_materials_transmission/transmissionTexture/extensions/KHR_texture_transform/scale|float2|rw",
+  "/materials/#/extensions/KHR_materials_volume/attenuationColor|float3|rw",
+  "/materials/#/extensions/KHR_materials_volume/attenuationDistance|float|rw",
+  "/materials/#/extensions/KHR_materials_volume/thicknessFactor|float|rw",
+  "/materials/#/extensions/KHR_materials_volume/thicknessTexture/extensions/KHR_texture_transform/offset|float2|rw",
+  "/materials/#/extensions/KHR_materials_volume/thicknessTexture/extensions/KHR_texture_transform/rotation|float|rw",
+  "/materials/#/extensions/KHR_materials_volume/thicknessTexture/extensions/KHR_texture_transform/scale|float2|rw",
+  "/materials/#/normalTexture/extensions/KHR_texture_transform/offset|float2|rw",
+  "/materials/#/normalTexture/extensions/KHR_texture_transform/rotation|float|rw",
+  "/materials/#/normalTexture/extensions/KHR_texture_transform/scale|float2|rw",
+  "/materials/#/normalTexture/scale|float|rw",
+  "/materials/#/occlusionTexture/extensions/KHR_texture_transform/offset|float2|rw",
+  "/materials/#/occlusionTexture/extensions/KHR_texture_transform/rotation|float|rw",
+  "/materials/#/occlusionTexture/extensions/KHR_texture_transform/scale|float2|rw",
+  "/materials/#/occlusionTexture/strength|float|rw",
+  "/materials/#/pbrMetallicRoughness/baseColorFactor|float4|rw",
+  "/materials/#/pbrMetallicRoughness/baseColorTexture/extensions/KHR_texture_transform/offset|float2|rw",
+  "/materials/#/pbrMetallicRoughness/baseColorTexture/extensions/KHR_texture_transform/rotation|float|rw",
+  "/materials/#/pbrMetallicRoughness/baseColorTexture/extensions/KHR_texture_transform/scale|float2|rw",
+  "/materials/#/pbrMetallicRoughness/metallicFactor|float|rw",
+  "/materials/#/pbrMetallicRoughness/metallicRoughnessTexture/extensions/KHR_texture_transform/offset|float2|rw",
+  "/materials/#/pbrMetallicRoughness/metallicRoughnessTexture/extensions/KHR_texture_transform/rotation|float|rw",
+  "/materials/#/pbrMetallicRoughness/metallicRoughnessTexture/extensions/KHR_texture_transform/scale|float2|rw",
+  "/materials/#/pbrMetallicRoughness/roughnessFactor|float|rw",
+  "/meshes.length|int|ro",
+  "/meshes/#|ref|ro",
+  "/meshes/#/primitives.length|int|ro",
+  "/meshes/#/primitives/#|ref|ro",
+  "/meshes/#/primitives/#/material|ref|ro",
+  "/nodes.length|int|ro",
+  "/nodes/#|ref|ro",
+  "/nodes/#/camera|ref|ro",
+  "/nodes/#/children.length|int|ro",
+  "/nodes/#/children/#|ref|ro",
+  "/nodes/#/extensions/KHR_lights_punctual/light|ref|ro",
+  "/nodes/#/extensions/KHR_node_hoverability/hoverable|bool|rw",
+  "/nodes/#/extensions/KHR_node_selectability/selectable|bool|rw",
+  "/nodes/#/extensions/KHR_node_visibility/visible|bool|rw",
+  "/nodes/#/globalMatrix|float4x4|ro",
+  "/nodes/#/matrix|float4x4|ro",
+  "/nodes/#/mesh|ref|ro",
+  "/nodes/#/parent|ref|ro",
+  "/nodes/#/rotation|float4|rw",
+  "/nodes/#/scale|float3|rw",
+  "/nodes/#/skin|ref|ro",
+  "/nodes/#/translation|float3|rw",
+  "/nodes/#/weights|float[]|rw",
+  "/nodes/#/weights.length|int|ro",
+  "/nodes/#/weights/#|float|rw",
+  "/scene|ref|ro",
+  "/scenes.length|int|ro",
+  "/scenes/#|ref|ro",
+  "/scenes/#/nodes.length|int|ro",
+  "/scenes/#/nodes/#|ref|ro",
+  "/skins.length|int|ro",
+  "/skins/#|ref|ro",
+  "/skins/#/joints.length|int|ro",
+  "/skins/#/joints/#|ref|ro",
+  "/skins/#/skeleton|ref|ro",
+}
+-- END GENERATED OM TABLE
 
 -- Unlike Lua's `string.gmatch("[^/]+")` (which silently drops empty
 -- segments), this keeps them — needed for buildEffectivePointer/
@@ -135,6 +279,155 @@ local function ptr_findMeshNodeIndex(gltf, startIndex)
       end
     end
   end
+  return nil
+end
+
+-- Object Model table helpers: line-for-line port of
+-- packages/kernel/src/object-model-table.ts (omShape / isExtrasPointer /
+-- lookupObjectModelPointer / omIndicesInRange / resolveOmRef /
+-- resolveObjectModelEntry). Rules applied on top of the generic JSON walk:
+--   1. a resolved pointer must match a template of OM_TABLE_ROWS (else it is
+--      unresolvable), except pointers under an `extras` object;
+--   2. every array index of the pointer must be inside the actual array;
+--   3. the matched template's type must equal the node's configured type and
+--      pointer/set targets must not be read-only (see ptr_canWritePointer).
+-- Tokens are 0-based glTF indices; Lua table accesses add 1.
+local ptr_omByShape = {}
+for _, row in ipairs(OM_TABLE_ROWS) do
+  local shape, otype, access = row:match("^(.-)|(.-)|(.-)$")
+  ptr_omByShape[shape] = { shape = shape, type = otype, access = access }
+end
+
+local function ptr_isIndexToken(tok) return tok:match("^%d+$") ~= nil end
+
+-- Replaces every all-digit segment with `#`.
+local function ptr_omShape(resolved)
+  local tokens = ptr_splitTokens(resolved)
+  for i, tok in ipairs(tokens) do
+    if ptr_isIndexToken(tok) then tokens[i] = "#" end
+  end
+  return "/" .. table.concat(tokens, "/")
+end
+
+local function ptr_isExtrasPointer(resolved)
+  for _, tok in ipairs(ptr_splitTokens(resolved)) do
+    if tok == "extras" then return true end
+  end
+  return false
+end
+
+local function ptr_lookupObjectModelPointer(resolved)
+  return ptr_omByShape[ptr_omShape(resolved)]
+end
+
+-- JS-like `cur?.[token]` walk over decoded JSON: all-digit tokens address a
+-- 0-based array element; anything that cannot be indexed yields nil.
+local function ptr_omStep(cur, tok)
+  if type(cur) ~= "table" then return nil end
+  if ptr_isIndexToken(tok) then return cur[tonumber(tok) + 1] end
+  return cur[tok]
+end
+
+local function ptr_omWalk(gltf, tokens, count)
+  local cur = gltf
+  for i = 1, count or #tokens do cur = ptr_omStep(cur, tokens[i]) end
+  return cur
+end
+
+local function ptr_omIndicesInRange(gltf, resolved)
+  local tokens = ptr_splitTokens(resolved)
+  local cur = gltf
+  for i = 1, #tokens do
+    local tok = tokens[i]
+    if tok:sub(-7) == ".length" then return true end
+    if ptr_isIndexToken(tok) then
+      if tokens[i - 1] == "weights" then return true end
+      if type(cur) ~= "table" or tonumber(tok) >= #cur then return false end
+      cur = cur[tonumber(tok) + 1]
+    else
+      cur = ptr_omStep(cur, tok)
+    end
+  end
+  return true
+end
+
+local PTR_OM_LIGHTS = "/extensions/KHR_lights_punctual/lights"
+local PTR_OM_REF_TARGETS = {
+  camera = "/cameras", mesh = "/meshes", skin = "/skins", material = "/materials",
+  skeleton = "/nodes", light = PTR_OM_LIGHTS, scene = "/scenes"
+}
+local PTR_OM_REF_ARRAYS = { children = "/nodes", nodes = "/nodes", joints = "/nodes" }
+
+local function ptr_omCollectionLength(gltf, collection)
+  local cur = gltf
+  for tok in collection:gmatch("[^/]+") do cur = ptr_omStep(cur, tok) end
+  return type(cur) == "table" and #cur or 0
+end
+
+-- JS `${n}` for a JSON number.
+local function ptr_omNumStr(n)
+  if math.type(n) == "float" and n == math.floor(n) and n > -1e15 and n < 1e15 then
+    return string.format("%d", n)
+  end
+  return tostring(n)
+end
+
+-- Value of a `ref`-typed template ("/collection/index" strings). Returns
+-- (value, isValid); callers must have checked ptr_omIndicesInRange first.
+local function ptr_resolveOmRef(gltf, resolved)
+  local tokens = ptr_splitTokens(resolved)
+  local last = tokens[#tokens]
+  if last ~= nil and ptr_isIndexToken(last) then
+    local target = PTR_OM_REF_ARRAYS[tokens[#tokens - 1]]
+    if target ~= nil and #tokens > 2 then
+      local cur = ptr_omWalk(gltf, tokens)
+      if type(cur) ~= "number" or cur >= ptr_omCollectionLength(gltf, target) then
+        return "", false
+      end
+      return target .. "/" .. ptr_omNumStr(cur), true
+    end
+    return "/" .. table.concat(tokens, "/"), true
+  end
+  if last == "parent" then
+    local nodeIndex = tonumber(tokens[2])
+    local nodes = (type(gltf) == "table" and type(gltf.nodes) == "table") and gltf.nodes or {}
+    for i = 1, #nodes do
+      local children = type(nodes[i]) == "table" and nodes[i].children
+      if type(children) == "table" then
+        for _, c in ipairs(children) do
+          if c == nodeIndex then return "/nodes/" .. (i - 1), true end
+        end
+      end
+    end
+    return "", false
+  end
+  local target = PTR_OM_REF_TARGETS[last]
+  if target == nil then return "", false end
+  local cur = ptr_omWalk(gltf, tokens)
+  if type(cur) ~= "number" or cur < 0 or cur >= ptr_omCollectionLength(gltf, target) then
+    return "", false
+  end
+  return target .. "/" .. ptr_omNumStr(cur), true
+end
+
+-- Type-agnostic structural gate shared by pointer/get and pointer/set: the
+-- matched table entry, or nil when unresolvable (no template / index out of
+-- range / pointer under `extras`).
+function ptr_resolveObjectModelEntry(gltf, resolved)
+  if ptr_isExtrasPointer(resolved) then return nil end
+  local entry = ptr_lookupObjectModelPointer(resolved)
+  if not entry or not ptr_omIndicesInRange(gltf, resolved) then return nil end
+  return entry
+end
+
+-- pointer/get gate (kernel gateObjectModelGet): the table entry, "extras"
+-- (generic walk), or nil when unresolvable or the type differs from `sig`.
+-- `/scene` may still be read as `int` (pinned Khronos corpus compatibility).
+local function ptr_gateObjectModelGet(gltf, resolved, sig)
+  if ptr_isExtrasPointer(resolved) then return "extras" end
+  local entry = ptr_resolveObjectModelEntry(gltf, resolved)
+  if entry and entry.shape == "/scene" and sig == "int" then return entry end
+  if entry and entry.type == sig then return entry end
   return nil
 end
 
@@ -767,6 +1060,13 @@ local function ptr_canWritePointer(gltf, resolved, sig)
     local _, _, _, valid21 = om21_resolve(gltf, resolved)
     return valid21 and ty21 == sig
   end
+  -- Object Model table: must match a template, address existing array
+  -- elements, be mutable and have exactly the configured type (`extras`
+  -- pointers are left to the generic walk below).
+  if not ptr_isExtrasPointer(resolved) then
+    local entry = ptr_resolveObjectModelEntry(gltf, resolved)
+    if not entry or entry.access ~= "rw" or entry.type ~= sig then return false end
+  end
   local raw = {}
   for tok in resolved:gmatch("[^/]+") do raw[#raw + 1] = tok end
   for k = 1, #raw - 1 do
@@ -936,8 +1236,13 @@ function ptr_ptrGet(host, pointer, args, t)
       return v21, true
     end
   end
+  local gate = ptr_gateObjectModelGet(host.gltf, resolved, t)
+  if gate == nil then
+    return ptr_defaultRaw(t), false
+  end
   if t == "ref" then
-    return ptr_resolvePointerRef(host.gltf, resolved)
+    if gate == "extras" then return ptr_resolvePointerRef(host.gltf, resolved) end
+    return ptr_resolveOmRef(host.gltf, resolved)
   end
   local value, isValid = ptr_resolvePointerValue(host.gltf, resolved)
   if not isValid or not ptr_valueMatchesType(value, t) then
@@ -1007,7 +1312,8 @@ function ptr_ptrInterpPrepare(host, pointer, args, t)
   local resolved = ptr_buildEffectivePointer(pointer, args)
   if resolved == nil then return nil end
   local value, isValid = ptr_resolvePointerValue(host.gltf, resolved)
-  if not isValid or not ptr_valueMatchesType(value, t) or ptr_isReadOnlyPointer(resolved) then return nil end
+  if not isValid or not ptr_valueMatchesType(value, t) or ptr_isReadOnlyPointer(resolved)
+    or not ptr_canWritePointer(host.gltf, resolved, t) then return nil end
   local startValue
   if type(value) == "table" then
     startValue = {}

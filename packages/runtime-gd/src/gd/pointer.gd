@@ -15,6 +15,320 @@ extends RefCounted
 const Kmath = preload("res://kmath.gd")
 const AnimMod = preload("res://animation.gd")
 
+# Object Model pointer table (generated from packages/kernel/src/object-model-table.ts by
+# scripts/gen-om-table.mjs; rows are "shape|type|access", `#` = any index segment).
+# BEGIN GENERATED OM TABLE
+const OM_TABLE_ROWS: Array = [
+	"/animations.length|int|ro",
+	"/animations/#|ref|ro",
+	"/cameras.length|int|ro",
+	"/cameras/#|ref|ro",
+	"/cameras/#/orthographic/xmag|float|rw",
+	"/cameras/#/orthographic/ymag|float|rw",
+	"/cameras/#/orthographic/zfar|float|rw",
+	"/cameras/#/orthographic/znear|float|rw",
+	"/cameras/#/perspective/aspectRatio|float|rw",
+	"/cameras/#/perspective/yfov|float|rw",
+	"/cameras/#/perspective/zfar|float|rw",
+	"/cameras/#/perspective/znear|float|rw",
+	"/extensions/KHR_lights_punctual/lights.length|int|ro",
+	"/extensions/KHR_lights_punctual/lights/#|ref|ro",
+	"/extensions/KHR_lights_punctual/lights/#/color|float3|rw",
+	"/extensions/KHR_lights_punctual/lights/#/intensity|float|rw",
+	"/extensions/KHR_lights_punctual/lights/#/range|float|rw",
+	"/extensions/KHR_lights_punctual/lights/#/spot/innerConeAngle|float|rw",
+	"/extensions/KHR_lights_punctual/lights/#/spot/outerConeAngle|float|rw",
+	"/materials.length|int|ro",
+	"/materials/#|ref|ro",
+	"/materials/#/alphaCutoff|float|rw",
+	"/materials/#/doubleSided|bool|ro",
+	"/materials/#/emissiveFactor|float3|rw",
+	"/materials/#/emissiveTexture/extensions/KHR_texture_transform/offset|float2|rw",
+	"/materials/#/emissiveTexture/extensions/KHR_texture_transform/rotation|float|rw",
+	"/materials/#/emissiveTexture/extensions/KHR_texture_transform/scale|float2|rw",
+	"/materials/#/extensions/KHR_materials_anisotropy/anisotropyRotation|float|rw",
+	"/materials/#/extensions/KHR_materials_anisotropy/anisotropyStrength|float|rw",
+	"/materials/#/extensions/KHR_materials_anisotropy/anisotropyTexture/extensions/KHR_texture_transform/offset|float2|rw",
+	"/materials/#/extensions/KHR_materials_anisotropy/anisotropyTexture/extensions/KHR_texture_transform/rotation|float|rw",
+	"/materials/#/extensions/KHR_materials_anisotropy/anisotropyTexture/extensions/KHR_texture_transform/scale|float2|rw",
+	"/materials/#/extensions/KHR_materials_clearcoat/clearcoatFactor|float|rw",
+	"/materials/#/extensions/KHR_materials_clearcoat/clearcoatNormalTexture/extensions/KHR_texture_transform/offset|float2|rw",
+	"/materials/#/extensions/KHR_materials_clearcoat/clearcoatNormalTexture/extensions/KHR_texture_transform/rotation|float|rw",
+	"/materials/#/extensions/KHR_materials_clearcoat/clearcoatNormalTexture/extensions/KHR_texture_transform/scale|float2|rw",
+	"/materials/#/extensions/KHR_materials_clearcoat/clearcoatNormalTexture/scale|float|rw",
+	"/materials/#/extensions/KHR_materials_clearcoat/clearcoatRoughnessFactor|float|rw",
+	"/materials/#/extensions/KHR_materials_clearcoat/clearcoatRoughnessTexture/extensions/KHR_texture_transform/offset|float2|rw",
+	"/materials/#/extensions/KHR_materials_clearcoat/clearcoatRoughnessTexture/extensions/KHR_texture_transform/rotation|float|rw",
+	"/materials/#/extensions/KHR_materials_clearcoat/clearcoatRoughnessTexture/extensions/KHR_texture_transform/scale|float2|rw",
+	"/materials/#/extensions/KHR_materials_clearcoat/clearcoatTexture/extensions/KHR_texture_transform/offset|float2|rw",
+	"/materials/#/extensions/KHR_materials_clearcoat/clearcoatTexture/extensions/KHR_texture_transform/rotation|float|rw",
+	"/materials/#/extensions/KHR_materials_clearcoat/clearcoatTexture/extensions/KHR_texture_transform/scale|float2|rw",
+	"/materials/#/extensions/KHR_materials_dispersion/dispersion|float|rw",
+	"/materials/#/extensions/KHR_materials_emissive_strength/emissiveStrength|float|rw",
+	"/materials/#/extensions/KHR_materials_ior/ior|float|rw",
+	"/materials/#/extensions/KHR_materials_iridescence/iridescenceFactor|float|rw",
+	"/materials/#/extensions/KHR_materials_iridescence/iridescenceIor|float|rw",
+	"/materials/#/extensions/KHR_materials_iridescence/iridescenceTexture/extensions/KHR_texture_transform/offset|float2|rw",
+	"/materials/#/extensions/KHR_materials_iridescence/iridescenceTexture/extensions/KHR_texture_transform/rotation|float|rw",
+	"/materials/#/extensions/KHR_materials_iridescence/iridescenceTexture/extensions/KHR_texture_transform/scale|float2|rw",
+	"/materials/#/extensions/KHR_materials_iridescence/iridescenceThicknessMaximum|float|rw",
+	"/materials/#/extensions/KHR_materials_iridescence/iridescenceThicknessMinimum|float|rw",
+	"/materials/#/extensions/KHR_materials_iridescence/iridescenceThicknessTexture/extensions/KHR_texture_transform/offset|float2|rw",
+	"/materials/#/extensions/KHR_materials_iridescence/iridescenceThicknessTexture/extensions/KHR_texture_transform/rotation|float|rw",
+	"/materials/#/extensions/KHR_materials_iridescence/iridescenceThicknessTexture/extensions/KHR_texture_transform/scale|float2|rw",
+	"/materials/#/extensions/KHR_materials_sheen/sheenColorFactor|float3|rw",
+	"/materials/#/extensions/KHR_materials_sheen/sheenColorTexture/extensions/KHR_texture_transform/offset|float2|rw",
+	"/materials/#/extensions/KHR_materials_sheen/sheenColorTexture/extensions/KHR_texture_transform/rotation|float|rw",
+	"/materials/#/extensions/KHR_materials_sheen/sheenColorTexture/extensions/KHR_texture_transform/scale|float2|rw",
+	"/materials/#/extensions/KHR_materials_sheen/sheenRoughnessFactor|float|rw",
+	"/materials/#/extensions/KHR_materials_sheen/sheenRoughnessTexture/extensions/KHR_texture_transform/offset|float2|rw",
+	"/materials/#/extensions/KHR_materials_sheen/sheenRoughnessTexture/extensions/KHR_texture_transform/rotation|float|rw",
+	"/materials/#/extensions/KHR_materials_sheen/sheenRoughnessTexture/extensions/KHR_texture_transform/scale|float2|rw",
+	"/materials/#/extensions/KHR_materials_specular/specularColorFactor|float3|rw",
+	"/materials/#/extensions/KHR_materials_specular/specularColorTexture/extensions/KHR_texture_transform/offset|float2|rw",
+	"/materials/#/extensions/KHR_materials_specular/specularColorTexture/extensions/KHR_texture_transform/rotation|float|rw",
+	"/materials/#/extensions/KHR_materials_specular/specularColorTexture/extensions/KHR_texture_transform/scale|float2|rw",
+	"/materials/#/extensions/KHR_materials_specular/specularFactor|float|rw",
+	"/materials/#/extensions/KHR_materials_specular/specularTexture/extensions/KHR_texture_transform/offset|float2|rw",
+	"/materials/#/extensions/KHR_materials_specular/specularTexture/extensions/KHR_texture_transform/rotation|float|rw",
+	"/materials/#/extensions/KHR_materials_specular/specularTexture/extensions/KHR_texture_transform/scale|float2|rw",
+	"/materials/#/extensions/KHR_materials_transmission/transmissionFactor|float|rw",
+	"/materials/#/extensions/KHR_materials_transmission/transmissionTexture/extensions/KHR_texture_transform/offset|float2|rw",
+	"/materials/#/extensions/KHR_materials_transmission/transmissionTexture/extensions/KHR_texture_transform/rotation|float|rw",
+	"/materials/#/extensions/KHR_materials_transmission/transmissionTexture/extensions/KHR_texture_transform/scale|float2|rw",
+	"/materials/#/extensions/KHR_materials_volume/attenuationColor|float3|rw",
+	"/materials/#/extensions/KHR_materials_volume/attenuationDistance|float|rw",
+	"/materials/#/extensions/KHR_materials_volume/thicknessFactor|float|rw",
+	"/materials/#/extensions/KHR_materials_volume/thicknessTexture/extensions/KHR_texture_transform/offset|float2|rw",
+	"/materials/#/extensions/KHR_materials_volume/thicknessTexture/extensions/KHR_texture_transform/rotation|float|rw",
+	"/materials/#/extensions/KHR_materials_volume/thicknessTexture/extensions/KHR_texture_transform/scale|float2|rw",
+	"/materials/#/normalTexture/extensions/KHR_texture_transform/offset|float2|rw",
+	"/materials/#/normalTexture/extensions/KHR_texture_transform/rotation|float|rw",
+	"/materials/#/normalTexture/extensions/KHR_texture_transform/scale|float2|rw",
+	"/materials/#/normalTexture/scale|float|rw",
+	"/materials/#/occlusionTexture/extensions/KHR_texture_transform/offset|float2|rw",
+	"/materials/#/occlusionTexture/extensions/KHR_texture_transform/rotation|float|rw",
+	"/materials/#/occlusionTexture/extensions/KHR_texture_transform/scale|float2|rw",
+	"/materials/#/occlusionTexture/strength|float|rw",
+	"/materials/#/pbrMetallicRoughness/baseColorFactor|float4|rw",
+	"/materials/#/pbrMetallicRoughness/baseColorTexture/extensions/KHR_texture_transform/offset|float2|rw",
+	"/materials/#/pbrMetallicRoughness/baseColorTexture/extensions/KHR_texture_transform/rotation|float|rw",
+	"/materials/#/pbrMetallicRoughness/baseColorTexture/extensions/KHR_texture_transform/scale|float2|rw",
+	"/materials/#/pbrMetallicRoughness/metallicFactor|float|rw",
+	"/materials/#/pbrMetallicRoughness/metallicRoughnessTexture/extensions/KHR_texture_transform/offset|float2|rw",
+	"/materials/#/pbrMetallicRoughness/metallicRoughnessTexture/extensions/KHR_texture_transform/rotation|float|rw",
+	"/materials/#/pbrMetallicRoughness/metallicRoughnessTexture/extensions/KHR_texture_transform/scale|float2|rw",
+	"/materials/#/pbrMetallicRoughness/roughnessFactor|float|rw",
+	"/meshes.length|int|ro",
+	"/meshes/#|ref|ro",
+	"/meshes/#/primitives.length|int|ro",
+	"/meshes/#/primitives/#|ref|ro",
+	"/meshes/#/primitives/#/material|ref|ro",
+	"/nodes.length|int|ro",
+	"/nodes/#|ref|ro",
+	"/nodes/#/camera|ref|ro",
+	"/nodes/#/children.length|int|ro",
+	"/nodes/#/children/#|ref|ro",
+	"/nodes/#/extensions/KHR_lights_punctual/light|ref|ro",
+	"/nodes/#/extensions/KHR_node_hoverability/hoverable|bool|rw",
+	"/nodes/#/extensions/KHR_node_selectability/selectable|bool|rw",
+	"/nodes/#/extensions/KHR_node_visibility/visible|bool|rw",
+	"/nodes/#/globalMatrix|float4x4|ro",
+	"/nodes/#/matrix|float4x4|ro",
+	"/nodes/#/mesh|ref|ro",
+	"/nodes/#/parent|ref|ro",
+	"/nodes/#/rotation|float4|rw",
+	"/nodes/#/scale|float3|rw",
+	"/nodes/#/skin|ref|ro",
+	"/nodes/#/translation|float3|rw",
+	"/nodes/#/weights|float[]|rw",
+	"/nodes/#/weights.length|int|ro",
+	"/nodes/#/weights/#|float|rw",
+	"/scene|ref|ro",
+	"/scenes.length|int|ro",
+	"/scenes/#|ref|ro",
+	"/scenes/#/nodes.length|int|ro",
+	"/scenes/#/nodes/#|ref|ro",
+	"/skins.length|int|ro",
+	"/skins/#|ref|ro",
+	"/skins/#/joints.length|int|ro",
+	"/skins/#/joints/#|ref|ro",
+	"/skins/#/skeleton|ref|ro",
+]
+# END GENERATED OM TABLE
+
+
+# --- Object Model table rules (port of kernel/src/object-model-table.ts):
+# 1. a resolved pointer must match a table template (else unresolvable:
+#    pointer/get -> isValid false, pointer/set -> err), except pointers under
+#    `extras`; 2. every array index must be inside its array; 3. the matched
+#    template's type must equal the node's configured type and pointer/set
+#    targets must not be read-only. ---
+
+static var _om_by_shape: Dictionary = {}
+
+static func _om_table() -> Dictionary:
+	if _om_by_shape.is_empty():
+		for row in OM_TABLE_ROWS:
+			var parts: PackedStringArray = String(row).split("|")
+			_om_by_shape[parts[0]] = {"shape": parts[0], "type": parts[1], "access": parts[2]}
+	return _om_by_shape
+
+
+static func _om_split(resolved: String) -> Array:
+	var out := []
+	for t in resolved.split("/"):
+		if t != "":
+			out.append(_decode_token(t))
+	return out
+
+
+static func _om_is_index(token: String) -> bool:
+	if token.is_empty():
+		return false
+	for i in range(token.length()):
+		var c := token.unicode_at(i)
+		if c < 48 or c > 57:
+			return false
+	return true
+
+
+# Replaces every all-digit segment with `#`.
+static func om_shape(resolved: String) -> String:
+	var parts := []
+	for t in _om_split(resolved):
+		parts.append("#" if _om_is_index(t) else t)
+	return "/" + "/".join(parts)
+
+
+static func is_extras_pointer(resolved: String) -> bool:
+	return _om_split(resolved).has("extras")
+
+
+# Table entry {shape,type,access} or null.
+static func lookup_object_model_pointer(resolved: String):
+	return _om_table().get(om_shape(resolved))
+
+
+# One step of JS-like `cur?.[token]` over decoded JSON.
+static func _om_step(cur, token: String):
+	if cur is Dictionary:
+		return cur.get(token)
+	if cur is Array and _om_is_index(token):
+		var i := token.to_int()
+		if i < cur.size():
+			return cur[i]
+	return null
+
+
+static func om_indices_in_range(gltf, resolved: String) -> bool:
+	var tokens := _om_split(resolved)
+	var cur = gltf
+	for i in range(tokens.size()):
+		var token: String = tokens[i]
+		if token.ends_with(".length"):
+			return true
+		if _om_is_index(token):
+			if i > 0 and tokens[i - 1] == "weights":
+				return true
+			var index := token.to_int()
+			if not (cur is Array) or index >= cur.size():
+				return false
+			cur = cur[index]
+		else:
+			cur = _om_step(cur, token)
+	return true
+
+
+const _OM_LIGHTS := "/extensions/KHR_lights_punctual/lights"
+const _OM_REF_TARGETS := {
+	"camera": "/cameras", "mesh": "/meshes", "skin": "/skins", "material": "/materials",
+	"skeleton": "/nodes", "light": _OM_LIGHTS, "scene": "/scenes",
+}
+const _OM_REF_ARRAYS := {"children": "/nodes", "nodes": "/nodes", "joints": "/nodes"}
+
+
+static func _om_collection_length(gltf, collection: String) -> int:
+	var cur = gltf
+	for token in collection.split("/"):
+		if token != "":
+			cur = _om_step(cur, token)
+	return cur.size() if cur is Array else 0
+
+
+static func _om_walk(gltf, tokens: Array):
+	var cur = gltf
+	for token in tokens:
+		cur = _om_step(cur, token)
+	return cur
+
+
+static func _om_num_str(v) -> String:
+	var f := float(v)
+	if f == floor(f) and absf(f) < 1e15:
+		return str(int(f))
+	return str(f)
+
+
+# Value of a `ref`-typed template: "/collection/index" strings. Callers must
+# have checked om_indices_in_range first.
+static func resolve_om_ref(gltf, resolved: String) -> Dictionary:
+	var tokens := _om_split(resolved)
+	var invalid := {"value": "", "isValid": false}
+	if tokens.is_empty():
+		return invalid
+	var last: String = tokens[tokens.size() - 1]
+	if _om_is_index(last):
+		var parent_name: String = tokens[tokens.size() - 2] if tokens.size() >= 2 else ""
+		var target = _OM_REF_ARRAYS.get(parent_name)
+		if target != null and tokens.size() > 2:
+			var cur = _om_walk(gltf, tokens)
+			if not _is_number(cur) or cur >= _om_collection_length(gltf, target):
+				return invalid
+			return {"value": "%s/%s" % [target, _om_num_str(cur)], "isValid": true}
+		return {"value": "/" + "/".join(tokens), "isValid": true}
+	if last == "parent":
+		var node_index := String(tokens[1]).to_int() if tokens.size() > 1 else 0
+		var nodes = gltf.get("nodes") if gltf is Dictionary else null
+		if not (nodes is Array):
+			nodes = []
+		for i in range(nodes.size()):
+			var children = nodes[i].get("children") if nodes[i] is Dictionary else null
+			if children is Array:
+				for c in children:
+					if _is_number(c) and c == node_index:
+						return {"value": "/nodes/%d" % i, "isValid": true}
+		return invalid
+	var target2 = _OM_REF_TARGETS.get(last)
+	if target2 == null:
+		return invalid
+	var cur2 = _om_walk(gltf, tokens)
+	if not _is_number(cur2) or cur2 < 0 or cur2 >= _om_collection_length(gltf, target2):
+		return invalid
+	return {"value": "%s/%s" % [target2, _om_num_str(cur2)], "isValid": true}
+
+
+# Structural gate shared by pointer/get and pointer/set: matched entry or null.
+static func resolve_object_model_entry(gltf, resolved: String):
+	if is_extras_pointer(resolved):
+		return null
+	var entry = lookup_object_model_pointer(resolved)
+	if entry == null or not om_indices_in_range(gltf, resolved):
+		return null
+	return entry
+
+
+# pointer/get gate (spec step 4): entry Dictionary, the string "extras"
+# (generic walk) or null (unresolvable / type mismatch). `/scene` may still
+# be read as `int` (pinned Khronos corpus compatibility shim).
+static func gate_object_model_get(gltf, resolved: String, sig: String):
+	if is_extras_pointer(resolved):
+		return "extras"
+	var entry = resolve_object_model_entry(gltf, resolved)
+	if entry != null and entry["shape"] == "/scene" and sig == "int":
+		return entry
+	return entry if (entry != null and entry["type"] == sig) else null
+
 
 static func _decode_token(token: String) -> String:
 	return token.replace("~1", "/").replace("~0", "~")
@@ -777,12 +1091,19 @@ static func property_accepts_signature(current, sig: String) -> bool:
 const _OPTIONAL_PARENT_TOKENS := ["pbrMetallicRoughness", "weights", "translation", "rotation", "scale", "extras"]
 
 
-static func can_write_pointer(gltf, resolved: String, sig: String) -> bool:
+static func can_write_pointer(gltf, resolved: String, sig: String, check_table: bool = false) -> bool:
 	if is_read_only_pointer(resolved):
 		return false
 	var c21 = core21_pointer_info(resolved)
 	if c21 != null:
 		return _resolve_pointer_value(gltf, resolved)["isValid"] and c21["type"] == sig
+	# Object Model table: matched template, address existing array elements,
+	# rw access and exactly the configured type (extras left to the generic
+	# walk). check_table mirrors the TS `gltf` argument.
+	if check_table and not is_extras_pointer(resolved):
+		var entry = resolve_object_model_entry(gltf, resolved)
+		if entry == null or entry["access"] != "rw" or entry["type"] != sig:
+			return false
 	var raw := []
 	for tk in resolved.split("/"):
 		if tk != "":
@@ -944,8 +1265,13 @@ static func ptr_get(host: Dictionary, pointer: String, args: Dictionary, t: Stri
 		if not core21["isValid"] or core21["type"] != t:
 			return {"value": _default_raw(t), "isValid": false}
 		return {"value": core21["value"], "isValid": true}
+	var gate = gate_object_model_get(host.get("gltf"), resolved, t)
+	if gate == null:
+		return {"value": _default_raw(t), "isValid": false}
 	if t == "ref":
-		return _resolve_pointer_ref(host.get("gltf"), resolved)
+		if (gate is String) and gate == "extras":
+			return _resolve_pointer_ref(host.get("gltf"), resolved)
+		return resolve_om_ref(host.get("gltf"), resolved)
 	var result = _resolve_pointer_value(host.get("gltf"), resolved)
 	if not result["isValid"] or not _value_matches_type(result["value"], t):
 		return {"value": _default_raw(t), "isValid": false}
@@ -972,7 +1298,7 @@ static func ptr_set(host: Dictionary, pointer: String, args: Dictionary, t: Stri
 	if resolved == null:
 		return false
 	# Spec pointer/set step 4 (kernel pointer-write.ts canWritePointer).
-	if not can_write_pointer(host["gltf"], resolved, t):
+	if not can_write_pointer(host["gltf"], resolved, t, true):
 		return false
 	var ok = _set_pointer_value(host["gltf"], resolved, value)
 	if ok:
@@ -1015,7 +1341,8 @@ static func ptr_interp_prepare(host: Dictionary, pointer: String, args: Dictiona
 	if resolved == null:
 		return null
 	var result = _resolve_pointer_value(host.get("gltf"), resolved)
-	if not result["isValid"] or not _value_matches_type(result["value"], t) or is_read_only_pointer(resolved):
+	if not result["isValid"] or not _value_matches_type(result["value"], t) or is_read_only_pointer(resolved) \
+			or not can_write_pointer(host["gltf"], resolved, t, true):
 		return null
 	var value = result["value"]
 	var start_value := []

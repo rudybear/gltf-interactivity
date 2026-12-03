@@ -5,6 +5,7 @@
 # animation/node index, ...) are 0-based, matching both the glTF spec's own
 # convention and GDScript's native Array indexing — no index-base conversion
 # needed anywhere in this file (unlike the Lua backend's animation.lua).
+# KHR_animation_pointer ("pointer" target.path) channels are supported like the kernel.
 extends RefCounted
 
 const Kmath = preload("res://kmath.gd")
@@ -235,6 +236,8 @@ static func _core21_active(gltf) -> bool:
 static func _build_channel_plan(host: Dictionary, cache: Dictionary, sampler: Dictionary, target: Dictionary):
 	if not (target.get("path") is String):
 		return null
+	if target["path"] == "pointer":
+		return _build_pointer_channel_plan(host, cache, sampler, target)
 	# glTF 2.1 `visible` target (STEP only, nonzero = true): only honoured when
 	# the asset's minVersion >= 2.1; skipped otherwise.
 	var is_visible: bool = target["path"] == "visible"
@@ -264,8 +267,164 @@ static func _build_channel_plan(host: Dictionary, cache: Dictionary, sampler: Di
 		"path": target["path"],
 		"node": node_index,
 		"pointer": "/nodes/%d/%s" % [node_index, target["path"]],
+		"ptype": null,
 		"lastKey": 0,
 	}
+
+
+# Components per Object Model value for the types a pointer channel can
+# animate (KHR_animation_pointer "Output Accessor Type" table).
+const _POINTER_TYPE_WIDTH := {"bool": 1, "float": 1, "float2": 2, "float3": 3, "float4": 4}
+
+
+# Object Model table lookup lives in pointer.gd, which preloads this file;
+# load it lazily to avoid a circular preload.
+static func _om_entry(gltf, pointer: String):
+	return load("res://pointer.gd").resolve_object_model_entry(gltf, pointer)
+
+
+# One step of JS-like `cur[token]` over decoded JSON (null when absent).
+static func _step(cur, token: String):
+	if cur is Dictionary:
+		return cur.get(token)
+	if cur is Array and token.is_valid_int() and not token.begins_with("-") and not token.begins_with("+"):
+		var i := token.to_int()
+		if i < cur.size():
+			return cur[i]
+	return null
+
+
+# KHR_animation_pointer channel: `target.path` is "pointer", `target.node` is
+# absent and the Object Model pointer sits in
+# target.extensions.KHR_animation_pointer.pointer. The pointer must resolve to
+# a mutable property of a supported type whose enclosing object exists; the
+# output accessor must match the type (bool: STEP + unsigned byte); anything
+# else skips the channel (mirrors kernel buildPointerChannelPlan).
+static func _build_pointer_channel_plan(host: Dictionary, cache: Dictionary, sampler: Dictionary, target: Dictionary):
+	var exts = target.get("extensions")
+	var ext = exts.get("KHR_animation_pointer") if exts is Dictionary else null
+	var pointer = ext.get("pointer") if ext is Dictionary else null
+	if not (pointer is String) or target.get("node") != null:
+		return null
+	var gltf = host.get("gltf")
+	var entry = _om_entry(gltf, pointer)
+	if entry == null or entry["access"] != "rw":
+		return null
+	var etype: String = entry["type"]
+	var is_weights: bool = etype == "float[]"
+	if not is_weights and not _POINTER_TYPE_WIDTH.has(etype):
+		return null
+	# The enclosing object must exist (defaults only apply inside it).
+	var tokens := []
+	for tk in pointer.split("/"):
+		if tk != "":
+			tokens.append(tk)
+	var parent = gltf
+	for i in range(tokens.size() - 1):
+		parent = _step(parent, tokens[i])
+	var weights_re := RegEx.new()
+	weights_re.compile("/weights(/[0-9]+)?$")
+	if not (parent is Dictionary or parent is Array) and weights_re.search(pointer) == null:
+		return null
+	var input = _cached_accessor(host, cache, sampler.get("input"))
+	var output = _cached_accessor(host, cache, sampler.get("output"))
+	var want_comps: int = 1 if is_weights else int(_POINTER_TYPE_WIDTH.get(etype, 1))
+	if input == null or output == null or input["count"] == 0 or input["comps"] != 1 or output["comps"] != want_comps:
+		return null
+	var interpolation = sampler.get("interpolation")
+	if interpolation == null:
+		interpolation = "LINEAR"
+	var cubic: bool = interpolation == "CUBICSPLINE"
+	var is_bool: bool = etype == "bool"
+	if is_bool:
+		var accessors = gltf.get("accessors")
+		var out_index = sampler.get("output")
+		var acc = accessors[int(out_index)] if (accessors is Array and _is_int_valued(out_index) and int(out_index) >= 0 and int(out_index) < accessors.size()) else null
+		var ct = acc.get("componentType") if acc is Dictionary else null
+		if interpolation != "STEP" or not (_is_number(ct) and ct == 5121):
+			return null
+	var value_count: int = input["count"] * (3 if cubic else 1)
+	var out_len: int = (output["data"] as PackedFloat32Array).size()
+	if out_len == 0 or out_len % value_count != 0:
+		return null
+	var width: int = out_len / value_count
+	if not is_weights and width != _POINTER_TYPE_WIDTH[etype]:
+		return null
+	return {
+		"times": input["data"],
+		"values": output["data"],
+		"width": width,
+		"cubic": cubic,
+		"step": interpolation == "STEP",
+		"path": "rotation" if entry["shape"] == "/nodes/#/rotation" else "pointer",
+		"node": -1,
+		"pointer": pointer,
+		"ptype": "weights" if is_weights else etype,
+		"lastKey": 0,
+	}
+
+
+static func _is_number(v) -> bool:
+	return typeof(v) == TYPE_INT or typeof(v) == TYPE_FLOAT
+
+
+# Writes a sampled pointer-channel value into the document: scalars as
+# numbers, bool as a boolean, vectors / weights as arrays. Creates missing
+# intermediate objects below the (already verified) enclosing object.
+# Returns the written value.
+static func _write_pointer_channel(gltf, channel: Dictionary, sampled: Array):
+	var value
+	if channel["ptype"] == "bool":
+		value = sampled.size() > 0 and sampled[0] != 0
+	elif channel["ptype"] == "float":
+		value = sampled[0] if sampled.size() > 0 else 0.0
+	else:
+		value = sampled
+	var tokens := []
+	for tk in String(channel["pointer"]).split("/"):
+		if tk != "":
+			tokens.append(tk)
+	var cur = gltf
+	for i in range(tokens.size() - 1):
+		var token: String = tokens[i]
+		var nxt: String = tokens[i + 1]
+		if token == "weights" and nxt.is_valid_int() and i + 2 == tokens.size() and cur is Dictionary:
+			# `/nodes/N/weights/I`: element of the (possibly implicit) weights array.
+			if not (cur.get("weights") is Array):
+				var meshes = gltf.get("meshes")
+				var mesh_index = cur.get("mesh")
+				var mesh = meshes[int(mesh_index)] if (meshes is Array and _is_number(mesh_index) and int(mesh_index) >= 0 and int(mesh_index) < meshes.size()) else null
+				var count := 0
+				var prims = mesh.get("primitives") if mesh is Dictionary else null
+				if prims is Array and prims.size() > 0 and prims[0] is Dictionary and prims[0].get("targets") is Array:
+					count = prims[0]["targets"].size()
+				var arr := []
+				if mesh is Dictionary and mesh.get("weights") is Array:
+					arr = mesh["weights"].duplicate()
+				else:
+					for _k in range(count):
+						arr.append(0.0)
+				cur["weights"] = arr
+			var wi := nxt.to_int()
+			var warr: Array = cur["weights"]
+			while warr.size() <= wi:
+				warr.append(null)
+			warr[wi] = value
+			return value
+		var child = _step(cur, token)
+		if child == null:
+			child = {}
+			if cur is Dictionary:
+				cur[token] = child
+			elif cur is Array and token.is_valid_int() and token.to_int() < cur.size():
+				cur[token.to_int()] = child
+		cur = child
+	var last: String = tokens[tokens.size() - 1]
+	if cur is Dictionary:
+		cur[last] = value
+	elif cur is Array and last.is_valid_int() and last.to_int() < cur.size():
+		cur[last.to_int()] = value
+	return value
 
 
 # Returns [minTime, maxTime] (a 2-element Array — GDScript has no tuple
@@ -334,7 +493,8 @@ static func _get_animation_plan(host: Dictionary, cache: Dictionary, animation_i
 		var sampler = samplers[int(sampler_index)] if (_is_int_valued(sampler_index) and int(sampler_index) >= 0 and int(sampler_index) < samplers.size()) else null
 		var target = channel.get("target")
 		# structurally invalid channel: ignored, not a data failure
-		if not (sampler is Dictionary) or not (target is Dictionary) or target.get("node") == null:
+		if not (sampler is Dictionary) or not (target is Dictionary) \
+				or (target.get("node") == null and target.get("path") != "pointer"):
 			continue
 		var channel_plan = _build_channel_plan(host, cache, sampler, target)
 		if channel_plan != null:
@@ -449,6 +609,12 @@ static func apply_animation_at(host: Dictionary, animation_index: int, requested
 	if not (nodes is Array):
 		nodes = []
 	for channel in plan["channels"]:
+		if channel["ptype"] != null:
+			var written = _write_pointer_channel(gltf, channel, _sample_channel(channel, t))
+			if on_channel_write.is_valid():
+				on_channel_write.call(channel["pointer"], written)
+			wrote_any = true
+			continue
 		var node_index: int = channel["node"]
 		var node = nodes[node_index] if (node_index >= 0 and node_index < nodes.size()) else null
 		if not (node is Dictionary):

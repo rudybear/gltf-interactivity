@@ -9,7 +9,10 @@
 // JsonValue) — see JsonUtil.cs's own header for why this representation
 // was chosen (the C# analog of Python's json.loads-decoded dict/list, or
 // JS's parsed object: mutable, so ptr_set/animation channel writes can
-// mutate it in place).
+// mutate it in place). Resolved pointers are additionally gated by the Object
+// Model table (OmTableRows, ported from kernel object-model-table.ts): get/set/
+// interpolate fail on unknown templates, out-of-range indices, type mismatches
+// and (set/interpolate) read-only properties; `extras` pointers stay generic.
 using System;
 using System.Collections.Generic;
 using System.Text.Json.Nodes;
@@ -65,6 +68,342 @@ public readonly struct PtrResult
 
 public static class Pointer
 {
+    // Object Model pointer table (generated from packages/kernel/src/object-model-table.ts by
+    // scripts/gen-om-table.mjs; rows are "shape|type|access", `#` = any index segment).
+    // BEGIN GENERATED OM TABLE
+    static readonly string[] OmTableRows = new string[] {
+        "/animations.length|int|ro",
+        "/animations/#|ref|ro",
+        "/cameras.length|int|ro",
+        "/cameras/#|ref|ro",
+        "/cameras/#/orthographic/xmag|float|rw",
+        "/cameras/#/orthographic/ymag|float|rw",
+        "/cameras/#/orthographic/zfar|float|rw",
+        "/cameras/#/orthographic/znear|float|rw",
+        "/cameras/#/perspective/aspectRatio|float|rw",
+        "/cameras/#/perspective/yfov|float|rw",
+        "/cameras/#/perspective/zfar|float|rw",
+        "/cameras/#/perspective/znear|float|rw",
+        "/extensions/KHR_lights_punctual/lights.length|int|ro",
+        "/extensions/KHR_lights_punctual/lights/#|ref|ro",
+        "/extensions/KHR_lights_punctual/lights/#/color|float3|rw",
+        "/extensions/KHR_lights_punctual/lights/#/intensity|float|rw",
+        "/extensions/KHR_lights_punctual/lights/#/range|float|rw",
+        "/extensions/KHR_lights_punctual/lights/#/spot/innerConeAngle|float|rw",
+        "/extensions/KHR_lights_punctual/lights/#/spot/outerConeAngle|float|rw",
+        "/materials.length|int|ro",
+        "/materials/#|ref|ro",
+        "/materials/#/alphaCutoff|float|rw",
+        "/materials/#/doubleSided|bool|ro",
+        "/materials/#/emissiveFactor|float3|rw",
+        "/materials/#/emissiveTexture/extensions/KHR_texture_transform/offset|float2|rw",
+        "/materials/#/emissiveTexture/extensions/KHR_texture_transform/rotation|float|rw",
+        "/materials/#/emissiveTexture/extensions/KHR_texture_transform/scale|float2|rw",
+        "/materials/#/extensions/KHR_materials_anisotropy/anisotropyRotation|float|rw",
+        "/materials/#/extensions/KHR_materials_anisotropy/anisotropyStrength|float|rw",
+        "/materials/#/extensions/KHR_materials_anisotropy/anisotropyTexture/extensions/KHR_texture_transform/offset|float2|rw",
+        "/materials/#/extensions/KHR_materials_anisotropy/anisotropyTexture/extensions/KHR_texture_transform/rotation|float|rw",
+        "/materials/#/extensions/KHR_materials_anisotropy/anisotropyTexture/extensions/KHR_texture_transform/scale|float2|rw",
+        "/materials/#/extensions/KHR_materials_clearcoat/clearcoatFactor|float|rw",
+        "/materials/#/extensions/KHR_materials_clearcoat/clearcoatNormalTexture/extensions/KHR_texture_transform/offset|float2|rw",
+        "/materials/#/extensions/KHR_materials_clearcoat/clearcoatNormalTexture/extensions/KHR_texture_transform/rotation|float|rw",
+        "/materials/#/extensions/KHR_materials_clearcoat/clearcoatNormalTexture/extensions/KHR_texture_transform/scale|float2|rw",
+        "/materials/#/extensions/KHR_materials_clearcoat/clearcoatNormalTexture/scale|float|rw",
+        "/materials/#/extensions/KHR_materials_clearcoat/clearcoatRoughnessFactor|float|rw",
+        "/materials/#/extensions/KHR_materials_clearcoat/clearcoatRoughnessTexture/extensions/KHR_texture_transform/offset|float2|rw",
+        "/materials/#/extensions/KHR_materials_clearcoat/clearcoatRoughnessTexture/extensions/KHR_texture_transform/rotation|float|rw",
+        "/materials/#/extensions/KHR_materials_clearcoat/clearcoatRoughnessTexture/extensions/KHR_texture_transform/scale|float2|rw",
+        "/materials/#/extensions/KHR_materials_clearcoat/clearcoatTexture/extensions/KHR_texture_transform/offset|float2|rw",
+        "/materials/#/extensions/KHR_materials_clearcoat/clearcoatTexture/extensions/KHR_texture_transform/rotation|float|rw",
+        "/materials/#/extensions/KHR_materials_clearcoat/clearcoatTexture/extensions/KHR_texture_transform/scale|float2|rw",
+        "/materials/#/extensions/KHR_materials_dispersion/dispersion|float|rw",
+        "/materials/#/extensions/KHR_materials_emissive_strength/emissiveStrength|float|rw",
+        "/materials/#/extensions/KHR_materials_ior/ior|float|rw",
+        "/materials/#/extensions/KHR_materials_iridescence/iridescenceFactor|float|rw",
+        "/materials/#/extensions/KHR_materials_iridescence/iridescenceIor|float|rw",
+        "/materials/#/extensions/KHR_materials_iridescence/iridescenceTexture/extensions/KHR_texture_transform/offset|float2|rw",
+        "/materials/#/extensions/KHR_materials_iridescence/iridescenceTexture/extensions/KHR_texture_transform/rotation|float|rw",
+        "/materials/#/extensions/KHR_materials_iridescence/iridescenceTexture/extensions/KHR_texture_transform/scale|float2|rw",
+        "/materials/#/extensions/KHR_materials_iridescence/iridescenceThicknessMaximum|float|rw",
+        "/materials/#/extensions/KHR_materials_iridescence/iridescenceThicknessMinimum|float|rw",
+        "/materials/#/extensions/KHR_materials_iridescence/iridescenceThicknessTexture/extensions/KHR_texture_transform/offset|float2|rw",
+        "/materials/#/extensions/KHR_materials_iridescence/iridescenceThicknessTexture/extensions/KHR_texture_transform/rotation|float|rw",
+        "/materials/#/extensions/KHR_materials_iridescence/iridescenceThicknessTexture/extensions/KHR_texture_transform/scale|float2|rw",
+        "/materials/#/extensions/KHR_materials_sheen/sheenColorFactor|float3|rw",
+        "/materials/#/extensions/KHR_materials_sheen/sheenColorTexture/extensions/KHR_texture_transform/offset|float2|rw",
+        "/materials/#/extensions/KHR_materials_sheen/sheenColorTexture/extensions/KHR_texture_transform/rotation|float|rw",
+        "/materials/#/extensions/KHR_materials_sheen/sheenColorTexture/extensions/KHR_texture_transform/scale|float2|rw",
+        "/materials/#/extensions/KHR_materials_sheen/sheenRoughnessFactor|float|rw",
+        "/materials/#/extensions/KHR_materials_sheen/sheenRoughnessTexture/extensions/KHR_texture_transform/offset|float2|rw",
+        "/materials/#/extensions/KHR_materials_sheen/sheenRoughnessTexture/extensions/KHR_texture_transform/rotation|float|rw",
+        "/materials/#/extensions/KHR_materials_sheen/sheenRoughnessTexture/extensions/KHR_texture_transform/scale|float2|rw",
+        "/materials/#/extensions/KHR_materials_specular/specularColorFactor|float3|rw",
+        "/materials/#/extensions/KHR_materials_specular/specularColorTexture/extensions/KHR_texture_transform/offset|float2|rw",
+        "/materials/#/extensions/KHR_materials_specular/specularColorTexture/extensions/KHR_texture_transform/rotation|float|rw",
+        "/materials/#/extensions/KHR_materials_specular/specularColorTexture/extensions/KHR_texture_transform/scale|float2|rw",
+        "/materials/#/extensions/KHR_materials_specular/specularFactor|float|rw",
+        "/materials/#/extensions/KHR_materials_specular/specularTexture/extensions/KHR_texture_transform/offset|float2|rw",
+        "/materials/#/extensions/KHR_materials_specular/specularTexture/extensions/KHR_texture_transform/rotation|float|rw",
+        "/materials/#/extensions/KHR_materials_specular/specularTexture/extensions/KHR_texture_transform/scale|float2|rw",
+        "/materials/#/extensions/KHR_materials_transmission/transmissionFactor|float|rw",
+        "/materials/#/extensions/KHR_materials_transmission/transmissionTexture/extensions/KHR_texture_transform/offset|float2|rw",
+        "/materials/#/extensions/KHR_materials_transmission/transmissionTexture/extensions/KHR_texture_transform/rotation|float|rw",
+        "/materials/#/extensions/KHR_materials_transmission/transmissionTexture/extensions/KHR_texture_transform/scale|float2|rw",
+        "/materials/#/extensions/KHR_materials_volume/attenuationColor|float3|rw",
+        "/materials/#/extensions/KHR_materials_volume/attenuationDistance|float|rw",
+        "/materials/#/extensions/KHR_materials_volume/thicknessFactor|float|rw",
+        "/materials/#/extensions/KHR_materials_volume/thicknessTexture/extensions/KHR_texture_transform/offset|float2|rw",
+        "/materials/#/extensions/KHR_materials_volume/thicknessTexture/extensions/KHR_texture_transform/rotation|float|rw",
+        "/materials/#/extensions/KHR_materials_volume/thicknessTexture/extensions/KHR_texture_transform/scale|float2|rw",
+        "/materials/#/normalTexture/extensions/KHR_texture_transform/offset|float2|rw",
+        "/materials/#/normalTexture/extensions/KHR_texture_transform/rotation|float|rw",
+        "/materials/#/normalTexture/extensions/KHR_texture_transform/scale|float2|rw",
+        "/materials/#/normalTexture/scale|float|rw",
+        "/materials/#/occlusionTexture/extensions/KHR_texture_transform/offset|float2|rw",
+        "/materials/#/occlusionTexture/extensions/KHR_texture_transform/rotation|float|rw",
+        "/materials/#/occlusionTexture/extensions/KHR_texture_transform/scale|float2|rw",
+        "/materials/#/occlusionTexture/strength|float|rw",
+        "/materials/#/pbrMetallicRoughness/baseColorFactor|float4|rw",
+        "/materials/#/pbrMetallicRoughness/baseColorTexture/extensions/KHR_texture_transform/offset|float2|rw",
+        "/materials/#/pbrMetallicRoughness/baseColorTexture/extensions/KHR_texture_transform/rotation|float|rw",
+        "/materials/#/pbrMetallicRoughness/baseColorTexture/extensions/KHR_texture_transform/scale|float2|rw",
+        "/materials/#/pbrMetallicRoughness/metallicFactor|float|rw",
+        "/materials/#/pbrMetallicRoughness/metallicRoughnessTexture/extensions/KHR_texture_transform/offset|float2|rw",
+        "/materials/#/pbrMetallicRoughness/metallicRoughnessTexture/extensions/KHR_texture_transform/rotation|float|rw",
+        "/materials/#/pbrMetallicRoughness/metallicRoughnessTexture/extensions/KHR_texture_transform/scale|float2|rw",
+        "/materials/#/pbrMetallicRoughness/roughnessFactor|float|rw",
+        "/meshes.length|int|ro",
+        "/meshes/#|ref|ro",
+        "/meshes/#/primitives.length|int|ro",
+        "/meshes/#/primitives/#|ref|ro",
+        "/meshes/#/primitives/#/material|ref|ro",
+        "/nodes.length|int|ro",
+        "/nodes/#|ref|ro",
+        "/nodes/#/camera|ref|ro",
+        "/nodes/#/children.length|int|ro",
+        "/nodes/#/children/#|ref|ro",
+        "/nodes/#/extensions/KHR_lights_punctual/light|ref|ro",
+        "/nodes/#/extensions/KHR_node_hoverability/hoverable|bool|rw",
+        "/nodes/#/extensions/KHR_node_selectability/selectable|bool|rw",
+        "/nodes/#/extensions/KHR_node_visibility/visible|bool|rw",
+        "/nodes/#/globalMatrix|float4x4|ro",
+        "/nodes/#/matrix|float4x4|ro",
+        "/nodes/#/mesh|ref|ro",
+        "/nodes/#/parent|ref|ro",
+        "/nodes/#/rotation|float4|rw",
+        "/nodes/#/scale|float3|rw",
+        "/nodes/#/skin|ref|ro",
+        "/nodes/#/translation|float3|rw",
+        "/nodes/#/weights|float[]|rw",
+        "/nodes/#/weights.length|int|ro",
+        "/nodes/#/weights/#|float|rw",
+        "/scene|ref|ro",
+        "/scenes.length|int|ro",
+        "/scenes/#|ref|ro",
+        "/scenes/#/nodes.length|int|ro",
+        "/scenes/#/nodes/#|ref|ro",
+        "/skins.length|int|ro",
+        "/skins/#|ref|ro",
+        "/skins/#/joints.length|int|ro",
+        "/skins/#/joints/#|ref|ro",
+        "/skins/#/skeleton|ref|ro",
+    };
+    // END GENERATED OM TABLE
+
+    // ---- Object Model table helpers (kernel object-model-table.ts) ----------
+    // Three rules applied on top of the generic JSON walk:
+    //   1. A resolved pointer must match a table template ("shape": `#` for every
+    //      all-digit segment) or sit under an `extras` object (left to the generic
+    //      walk). Otherwise pointer/get is invalid and pointer/set fails.
+    //   2. Every array index must address an existing element (weights indices
+    //      are checked by the weights resolvers, `.length` is always defined).
+    //   3. The template's type must equal the node's configured type, and a
+    //      pointer/set target must be "rw".
+    public sealed record OmEntry(string Shape, string Type, string Access);
+
+    private static readonly Dictionary<string, OmEntry> OmByShape = BuildOmIndex();
+
+    private static Dictionary<string, OmEntry> BuildOmIndex()
+    {
+        var map = new Dictionary<string, OmEntry>(StringComparer.Ordinal);
+        foreach (var row in OmTableRows)
+        {
+            var parts = row.Split('|');
+            map[parts[0]] = new OmEntry(parts[0], parts[1], parts[2]);
+        }
+        return map;
+    }
+
+    // Replaces every all-digit segment with `#`.
+    public static string OmShape(string resolved)
+    {
+        var tokens = SplitTokens(resolved);
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            if (JsonUtil.IsDigits(tokens[i]))
+            {
+                tokens[i] = "#";
+            }
+        }
+        return "/" + string.Join("/", tokens);
+    }
+
+    public static bool IsExtrasPointer(string resolved) => SplitTokens(resolved).Contains("extras");
+
+    public static OmEntry? LookupObjectModelPointer(string resolved) =>
+        OmByShape.TryGetValue(OmShape(resolved), out var e) ? e : null;
+
+    public static bool OmIndicesInRange(JsonNode? gltf, string resolved)
+    {
+        var tokens = SplitTokens(resolved);
+        JsonNode? cur = gltf;
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            var token = tokens[i];
+            if (token.EndsWith(".length"))
+            {
+                return true;
+            }
+            if (JsonUtil.IsDigits(token))
+            {
+                if (i > 0 && tokens[i - 1] == "weights")
+                {
+                    return true;
+                }
+                if (cur is not JsonArray arr || !double.TryParse(token, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var index) || index >= arr.Count)
+                {
+                    return false;
+                }
+                cur = arr[(int)index];
+            }
+            else
+            {
+                cur = cur == null ? null : JsonUtil.GetChild(cur, token);
+            }
+        }
+        return true;
+    }
+
+    private const string OmLights = "/extensions/KHR_lights_punctual/lights";
+    private static readonly Dictionary<string, string> OmRefTargets = new()
+    {
+        ["camera"] = "/cameras", ["mesh"] = "/meshes", ["skin"] = "/skins", ["material"] = "/materials",
+        ["skeleton"] = "/nodes", ["light"] = OmLights, ["scene"] = "/scenes"
+    };
+    private static readonly Dictionary<string, string> OmRefArrays = new() { ["children"] = "/nodes", ["nodes"] = "/nodes", ["joints"] = "/nodes" };
+
+    private static int OmCollectionLength(JsonNode? gltf, string collection)
+    {
+        JsonNode? cur = gltf;
+        foreach (var token in collection.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            cur = cur == null ? null : JsonUtil.GetChild(cur, token);
+        }
+        return cur is JsonArray a ? a.Count : 0;
+    }
+
+    private static JsonNode? OmWalk(JsonNode? gltf, List<string> tokens)
+    {
+        JsonNode? cur = gltf;
+        foreach (var token in tokens)
+        {
+            cur = cur == null ? null : JsonUtil.GetChild(cur, token);
+        }
+        return cur;
+    }
+
+    private static string OmRefString(string target, double v) =>
+        $"{target}/{(v == Math.Floor(v) && Math.Abs(v) < 1e15 ? ((long)v).ToString(System.Globalization.CultureInfo.InvariantCulture) : v.ToString("R", System.Globalization.CultureInfo.InvariantCulture))}";
+
+    // Value of a `ref`-typed template ("/collection/index" strings). Callers
+    // must have checked OmIndicesInRange first.
+    public static PtrResult ResolveOmRef(JsonNode? gltf, string resolved)
+    {
+        var tokens = SplitTokens(resolved);
+        var invalid = new PtrResult("", false);
+        var last = tokens.Count > 0 ? tokens[^1] : "";
+        if (JsonUtil.IsDigits(last))
+        {
+            var parentName = tokens.Count >= 2 ? tokens[^2] : "";
+            if (OmRefArrays.TryGetValue(parentName, out var arrTarget) && tokens.Count > 2)
+            {
+                if (!JsonUtil.TryGetNumber(OmWalk(gltf, tokens), out var idx) || idx >= OmCollectionLength(gltf, arrTarget))
+                {
+                    return invalid;
+                }
+                return new PtrResult(OmRefString(arrTarget, idx), true);
+            }
+            return new PtrResult("/" + string.Join("/", tokens), true);
+        }
+        if (last == "parent")
+        {
+            var nodeIndex = tokens.Count > 1 && double.TryParse(tokens[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ni) ? ni : double.NaN;
+            if ((gltf as JsonObject)?["nodes"] is JsonArray nodes)
+            {
+                for (var i = 0; i < nodes.Count; i++)
+                {
+                    if (nodes[i] is JsonObject n && n["children"] is JsonArray ch)
+                    {
+                        foreach (var c in ch)
+                        {
+                            if (JsonUtil.TryGetNumber(c, out var cv) && cv == nodeIndex)
+                            {
+                                return new PtrResult($"/nodes/{i}", true);
+                            }
+                        }
+                    }
+                }
+            }
+            return invalid;
+        }
+        if (!OmRefTargets.TryGetValue(last, out var target))
+        {
+            return invalid;
+        }
+        if (!JsonUtil.TryGetNumber(OmWalk(gltf, tokens), out var v) || v < 0 || v >= OmCollectionLength(gltf, target))
+        {
+            return invalid;
+        }
+        return new PtrResult(OmRefString(target, v), true);
+    }
+
+    // Type-agnostic structural gate shared by pointer/get and pointer/set:
+    // the matched entry, or null when unresolvable.
+    public static OmEntry? ResolveObjectModelEntry(JsonNode? gltf, string resolved)
+    {
+        if (IsExtrasPointer(resolved))
+        {
+            return null;
+        }
+        var entry = LookupObjectModelPointer(resolved);
+        if (entry == null || !OmIndicesInRange(gltf, resolved))
+        {
+            return null;
+        }
+        return entry;
+    }
+
+    // pointer/get gate (Specification.adoc pointer/get step 4): returns false
+    // when the pointer cannot be resolved or its Object Model type differs
+    // from `signature`; `extras` is set for pointers under an `extras` object
+    // (caller falls back to the generic walk). Compatibility shim: `/scene` is
+    // still read as `int` by the pinned Khronos corpus; writes stay `ref`.
+    private static bool GateObjectModelGet(JsonNode? gltf, string resolved, string signature, out bool extras)
+    {
+        extras = false;
+        if (IsExtrasPointer(resolved))
+        {
+            extras = true;
+            return true;
+        }
+        var entry = ResolveObjectModelEntry(gltf, resolved);
+        if (entry != null && entry.Shape == "/scene" && signature == "int")
+        {
+            return true;
+        }
+        return entry != null && entry.Type == signature;
+    }
+
     private static string DecodeToken(string token) => token.Replace("~1", "/").Replace("~0", "~");
 
     private static double[] ComputeLocalMatrix(JsonNode? node)
@@ -989,6 +1328,17 @@ public static class Pointer
         {
             return ResolvePointerValue(gltf, resolved).IsValid && core21.Value.Type == signature;
         }
+        // Object Model table (kernel object-model-table.ts): the pointer must
+        // match a template, address existing array elements, be mutable and
+        // have exactly the configured type. `extras` pointers use the generic walk.
+        if (gltf != null && !IsExtrasPointer(resolved))
+        {
+            var entry = ResolveObjectModelEntry(gltf, resolved);
+            if (entry == null || entry.Access != "rw" || entry.Type != signature)
+            {
+                return false;
+            }
+        }
         var raw = resolved.Split('/', StringSplitOptions.RemoveEmptyEntries);
         for (var k = 1; k < raw.Length; k++)
         {
@@ -1157,9 +1507,14 @@ public static class Pointer
             }
             return new PtrResult(core21.Value, true);
         }
+        // Object Model table gate (spec pointer/get step 4).
+        if (!GateObjectModelGet(host.Gltf, resolved, t, out var omExtras))
+        {
+            return new PtrResult(DefaultRaw(t), false);
+        }
         if (t == "ref")
         {
-            return ResolvePointerRef(host.Gltf, resolved);
+            return omExtras ? ResolvePointerRef(host.Gltf, resolved) : ResolveOmRef(host.Gltf, resolved);
         }
         var result = ResolvePointerValue(host.Gltf, resolved);
         if (!result.IsValid || !ValueMatchesType(result.Value, t))
@@ -1272,7 +1627,7 @@ public static class Pointer
             return null;
         }
         var result = ResolvePointerValue(host.Gltf, resolved);
-        if (!result.IsValid || !ValueMatchesType(result.Value, t) || IsReadOnlyPointer(resolved))
+        if (!result.IsValid || !ValueMatchesType(result.Value, t) || IsReadOnlyPointer(resolved) || !CanWritePointer(host.Gltf, resolved, t))
         {
             return null;
         }

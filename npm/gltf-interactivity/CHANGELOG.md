@@ -1,4 +1,5 @@
 # Changelog
+- Object Model pointer fixes and KHR_animation_pointer playback for all runtimes (interpreter, TS, Lua, Python, C#, GDScript), see `@gltfi/runtime` 0.3.0; `pnpm gen:om-table` keeps their pointer table in sync with `@gltfi/kernel`.
 
 ## 0.5.0 - 2026-12-01
 

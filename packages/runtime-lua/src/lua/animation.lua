@@ -182,11 +182,129 @@ local function anim_cachedAccessor(host, cache, index)
   return decoded
 end
 
+-- Components per Object Model value for the types a pointer channel can
+-- animate (KHR_animation_pointer "Output Accessor Type" table; int and the
+-- matrix types have no mutable property in the supported templates).
+local ANIM_POINTER_TYPE_WIDTH = { bool = 1, float = 1, float2 = 2, float3 = 3, float4 = 4 }
+
+-- JS-like walk step over decoded JSON: all-digit tokens are 0-based array
+-- indices; non-tables yield nil.
+local function anim_step(cur, tok)
+  if type(cur) ~= "table" then return nil end
+  if tok:match("^%d+$") then return cur[tonumber(tok) + 1] end
+  return cur[tok]
+end
+
+local function anim_pointerTokens(pointer)
+  local out = {}
+  for tok in pointer:gmatch("[^/]+") do out[#out + 1] = (tok:gsub("~1", "/"):gsub("~0", "~")) end
+  return out
+end
+
+-- KHR_animation_pointer channel (mirrors kernel buildPointerChannelPlan):
+-- `target.path` is "pointer", `target.node` is absent and the Object Model
+-- pointer sits in target.extensions.KHR_animation_pointer.pointer. It must
+-- resolve to a mutable property of a supported type whose enclosing object
+-- exists; the output accessor must match the type (bool: STEP + unsigned
+-- byte); anything else skips the channel. Returns the plan or nil.
+local function anim_buildPointerChannelPlan(host, cache, sampler, target)
+  local ext = type(target.extensions) == "table" and target.extensions.KHR_animation_pointer
+  local pointer = type(ext) == "table" and ext.pointer or nil
+  if type(pointer) ~= "string" or target.node ~= nil then return nil end
+  local entry = ptr_resolveObjectModelEntry(host.gltf, pointer)
+  if not entry or entry.access ~= "rw" then return nil end
+  local isWeights = entry.type == "float[]"
+  if not isWeights and ANIM_POINTER_TYPE_WIDTH[entry.type] == nil then return nil end
+  -- The enclosing object must exist (defaults only apply inside it).
+  local tokens = anim_pointerTokens(pointer)
+  local parent = host.gltf
+  for i = 1, #tokens - 1 do parent = anim_step(parent, tokens[i]) end
+  local isWeightsPointer = pointer:match("/weights$") ~= nil or pointer:match("/weights/%d+$") ~= nil
+  if type(parent) ~= "table" and not isWeightsPointer then return nil end
+  local input = anim_cachedAccessor(host, cache, sampler.input)
+  local output = anim_cachedAccessor(host, cache, sampler.output)
+  local expectedComps = isWeights and 1 or ANIM_POINTER_TYPE_WIDTH[entry.type]
+  if not input or not output or input.count == 0 or input.comps ~= 1 or output.comps ~= expectedComps then
+    return nil
+  end
+  local interpolation = sampler.interpolation or "LINEAR"
+  local cubic = interpolation == "CUBICSPLINE"
+  local isBool = entry.type == "bool"
+  if isBool then
+    local accessors = host.gltf.accessors
+    local acc = accessors and accessors[sampler.output + 1]
+    if interpolation ~= "STEP" or not acc or acc.componentType ~= 5121 then return nil end
+  end
+  local valueCount = input.count * (cubic and 3 or 1)
+  local outLen = #output.data
+  if outLen == 0 or outLen % valueCount ~= 0 then return nil end
+  local width = outLen // valueCount
+  if not isWeights and width ~= ANIM_POINTER_TYPE_WIDTH[entry.type] then return nil end
+  return {
+    times = input.data,
+    n = input.count,
+    values = output.data,
+    width = width,
+    cubic = cubic,
+    step = interpolation == "STEP",
+    path = entry.shape == "/nodes/#/rotation" and "rotation" or "pointer",
+    node = -1,
+    pointer = pointer,
+    ptype = isWeights and "weights" or entry.type,
+    lastKey = 0
+  }
+end
+
+-- Writes a sampled pointer-channel value into the document: scalars as
+-- numbers, bool as a boolean, vectors / weights as arrays. Creates missing
+-- intermediate objects below the (already verified) enclosing object.
+local function anim_writePointerChannel(gltf, channel, sampled)
+  local value
+  if channel.ptype == "bool" then
+    value = (sampled[1] or 0) ~= 0
+  elseif channel.ptype == "float" then
+    value = sampled[1] or 0
+  else
+    value = sampled
+  end
+  local tokens = anim_pointerTokens(channel.pointer)
+  local n = #tokens
+  local cur = gltf
+  for i = 1, n - 1 do
+    local token = tokens[i]
+    if token == "weights" and tokens[i + 1]:match("^%d+$") and i + 1 == n then
+      -- `/nodes/N/weights/I`: element of the (possibly implicit) weights array.
+      local node = cur
+      if type(node.weights) ~= "table" then
+        local mesh = type(node.mesh) == "number" and gltf.meshes and gltf.meshes[node.mesh + 1] or nil
+        local prim = mesh and mesh.primitives and mesh.primitives[1]
+        local count = prim and type(prim.targets) == "table" and #prim.targets or 0
+        local w = {}
+        if mesh and type(mesh.weights) == "table" then
+          for k = 1, #mesh.weights do w[k] = mesh.weights[k] end
+        else
+          for k = 1, count do w[k] = 0 end
+        end
+        node.weights = w
+      end
+      node.weights[tonumber(tokens[i + 1]) + 1] = value
+      return value
+    end
+    local key = token:match("^%d+$") and tonumber(token) + 1 or token
+    if cur[key] == nil then cur[key] = {} end
+    cur = cur[key]
+  end
+  local last = tokens[n]
+  cur[last:match("^%d+$") and tonumber(last) + 1 or last] = value
+  return value
+end
+
 -- Builds the sampling plan for one channel, or nil when its data is unusable.
 local function anim_buildChannelPlan(host, cache, animation, channel)
   local sampler = animation.samplers[channel.sampler + 1]
   local target = channel.target
   if type(target.path) ~= "string" then return nil end
+  if target.path == "pointer" then return anim_buildPointerChannelPlan(host, cache, sampler, target) end
   -- glTF 2.1 `visible` target: STEP only, only honoured when minVersion >= 2.1.
   local isVisible = target.path == "visible"
   if isVisible and not om21_active(host.gltf) then return nil end
@@ -267,7 +385,8 @@ local function anim_getAnimationPlan(host, cache, animationIndex, animation)
   plan = { maxTime = maxTime, channels = {}, skipped = 0 }
   for _, channel in ipairs(animation.channels or {}) do
     local sampler = animation.samplers and animation.samplers[channel.sampler + 1]
-    if sampler and channel.target and channel.target.node ~= nil then
+    local isPointer = channel.target and channel.target.path == "pointer"
+    if sampler and channel.target and (channel.target.node ~= nil or isPointer) then
       local channelPlan = anim_buildChannelPlan(host, cache, animation, channel)
       if channelPlan then
         plan.channels[#plan.channels + 1] = channelPlan
@@ -360,7 +479,8 @@ end
 
 -- Samples animation `animationIndex` at virtual-timeline position
 -- `requested` and writes the resulting channel values straight into
--- `host.gltf`'s node objects. `onChannelWrite(pointer, value)` is called for
+-- `host.gltf`'s node objects (or, for KHR_animation_pointer `pointer` channels,
+-- the Object Model property they address). `onChannelWrite(pointer, value)` is called for
 -- each written channel. Returns nil if the animation doesn't exist, else a
 -- table `{ t = <effective sample time>, wroteAny = <bool>, skippedChannels = n }`.
 -- Accessor decoding and channel setup happen once per document (see the
@@ -376,8 +496,12 @@ function anim_applyAnimationAt(host, animationIndex, requested, onChannelWrite)
   local wroteAny = false
   local nodes = host.gltf.nodes or {}
   for _, channel in ipairs(plan.channels) do
-    local node = nodes[channel.node + 1]
-    if node then
+    local node = channel.ptype == nil and nodes[channel.node + 1] or nil
+    if channel.ptype ~= nil then
+      local written = anim_writePointerChannel(host.gltf, channel, anim_sampleChannel(channel, t))
+      if onChannelWrite then onChannelWrite(channel.pointer, written) end
+      wroteAny = true
+    elseif node then
       local sampled = anim_sampleChannel(channel, t)
       if channel.path == "visible" then
         local visible = (sampled[1] or 0) ~= 0

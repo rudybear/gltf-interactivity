@@ -1,0 +1,418 @@
+{
+  "glbFileName": "om_pointers.glb",
+  "name": "gltf21/om_pointers",
+  "tests": [
+    {
+      "name": "gltf21/om_pointers",
+      "description": "",
+      "entryPoints": [],
+      "subTests": [
+        {
+          "name": "set err: read-only node matrix",
+          "resultVarId": 1,
+          "successResultVarId": 1,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "set err: read-only doubleSided (unchanged)",
+          "resultVarId": 3,
+          "successResultVarId": 3,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "set err: read-only nodes.length",
+          "resultVarId": 5,
+          "successResultVarId": 5,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "set err: read-only globalMatrix",
+          "resultVarId": 7,
+          "successResultVarId": 7,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "set err: read-only node mesh ref",
+          "resultVarId": 9,
+          "successResultVarId": 9,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "set ok: writable translation",
+          "resultVarId": 11,
+          "successResultVarId": 11,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "set ok: writable clearcoatFactor",
+          "resultVarId": 13,
+          "successResultVarId": 13,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "set err: unknown node property",
+          "resultVarId": 15,
+          "successResultVarId": 15,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "set err: unknown material property",
+          "resultVarId": 17,
+          "successResultVarId": 17,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "set err: unknown root property",
+          "resultVarId": 19,
+          "successResultVarId": 19,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "set err: property of a missing array element",
+          "resultVarId": 21,
+          "successResultVarId": 21,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "set err: mesh weights not an object model pointer",
+          "resultVarId": 23,
+          "successResultVarId": 23,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "set err: node weights float[]",
+          "resultVarId": 25,
+          "successResultVarId": 25,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "get invalid: unknown node property",
+          "resultVarId": 26,
+          "successResultVarId": 26,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "get invalid: unknown root property",
+          "resultVarId": 27,
+          "successResultVarId": 27,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "get ref: mesh primitive",
+          "resultVarId": 28,
+          "successResultVarId": 28,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "ref chain: primitive -> material -> doubleSided",
+          "resultVarId": 29,
+          "successResultVarId": 29,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "ref: /meshes/{m}/primitives/{p} with two references",
+          "resultVarId": 30,
+          "successResultVarId": 30,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "ref: primitive without material has no material reference",
+          "resultVarId": 31,
+          "successResultVarId": 31,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "get ref: node light",
+          "resultVarId": 32,
+          "successResultVarId": 32,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "light intensity through node light reference",
+          "resultVarId": 33,
+          "successResultVarId": 33,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "get invalid: node without light",
+          "resultVarId": 34,
+          "successResultVarId": 34,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "oor: /nodes/[n] ref",
+          "resultVarId": 35,
+          "successResultVarId": 35,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "oor: /nodes/[n] ref equal to length",
+          "resultVarId": 36,
+          "successResultVarId": 36,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "in range: last node ref",
+          "resultVarId": 37,
+          "successResultVarId": 37,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "oor: /materials/[m] ref",
+          "resultVarId": 38,
+          "successResultVarId": 38,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "oor: /meshes/[m] ref",
+          "resultVarId": 39,
+          "successResultVarId": 39,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "oor: /cameras/[c] ref",
+          "resultVarId": 40,
+          "successResultVarId": 40,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "oor: /scenes/[s] ref",
+          "resultVarId": 41,
+          "successResultVarId": 41,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "oor: /meshes/[m]/primitives/[p] ref",
+          "resultVarId": 42,
+          "successResultVarId": 42,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "oor: primitive of a missing mesh",
+          "resultVarId": 43,
+          "successResultVarId": 43,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "oor: /nodes/[n]/children/[c] ref",
+          "resultVarId": 44,
+          "successResultVarId": 44,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "in range: child ref",
+          "resultVarId": 45,
+          "successResultVarId": 45,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "oor: /scenes/[s]/nodes/[i] ref",
+          "resultVarId": 46,
+          "successResultVarId": 46,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "oor: light ref",
+          "resultVarId": 47,
+          "successResultVarId": 47,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "oor: animations ref (no animations)",
+          "resultVarId": 48,
+          "successResultVarId": 48,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "oor: translation of missing node",
+          "resultVarId": 49,
+          "successResultVarId": 49,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "oor: material factor of missing material",
+          "resultVarId": 50,
+          "successResultVarId": 50,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "nodes.length as int",
+          "resultVarId": 51,
+          "successResultVarId": 51,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "type mismatch: nodes.length as float",
+          "resultVarId": 52,
+          "successResultVarId": 52,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "type mismatch: doubleSided as int",
+          "resultVarId": 53,
+          "successResultVarId": 53,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "type mismatch: translation as float4",
+          "resultVarId": 54,
+          "successResultVarId": 54,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "type mismatch: roughnessFactor as int",
+          "resultVarId": 55,
+          "successResultVarId": 55,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "type mismatch: node mesh as int",
+          "resultVarId": 56,
+          "successResultVarId": 56,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "type mismatch: children.length as float",
+          "resultVarId": 57,
+          "successResultVarId": 57,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        }
+      ]
+    }
+  ]
+}

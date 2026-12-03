@@ -79,7 +79,15 @@ export class InteractivityRuntime {
 
   // `options.validate: false` skips the load-time spec validation (hosts that
   // deliberately run in-progress graphs); default is to reject invalid input.
-  constructor(graph: Partial<Graph>, gltf: unknown, binary?: Uint8Array | ArrayBuffer | null, options: { validate?: boolean } = {}) {
+  // `options.buffers` carries the resolved data of every glTF buffer (GLB BIN,
+  // `data:` URIs, external .bin files; see resolveGltfBuffers), so animation
+  // sampling works for .gltf assets, not just .glb.
+  constructor(
+    graph: Partial<Graph>,
+    gltf: unknown,
+    binary?: Uint8Array | ArrayBuffer | null,
+    options: { validate?: boolean; buffers?: ReadonlyArray<Uint8Array | ArrayBuffer | null | undefined> | null } = {}
+  ) {
     if (!graph) {
       throw new Error("Missing KHR_interactivity graph.");
     }
@@ -106,7 +114,8 @@ export class InteractivityRuntime {
       onDirty: () => {
         this.dirty = true;
       },
-      binary
+      binary,
+      buffers: options.buffers
     });
     this.buildEventIndex();
   }
