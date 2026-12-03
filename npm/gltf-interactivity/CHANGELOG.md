@@ -3,6 +3,7 @@
 ## 0.5.0 - 2026-12-01
 
 - glTF 2.1 Object Model pointers, `visible` animation channel, `asset/majorVersion|minorVersion` and `validateGraphPointers` (see `@gltfi/runtime` Unreleased); `gltfi apply` warns about gated 2.1 pointers (visible, emissiveStrength) in pre-2.1 assets (GV170) and rejects pointer type mismatches (GV171).
+- **Spec alignment (KHR_interactivity @895b1e2):** the op registry now equals the spec (pinned by `packages/kernel/test/spec-conformance.test.ts`). Breaking behavior changes: `math/transform` is exactly vector-first float2*float2x2 / float3*float3x3 / float4*float4x4 (no float3*float4x4, no matrix-first); `math/mix` coefficient is component-wise and same type as `a`/`b`; `math/isNaN`/`isInf` take a scalar float; `math/length`/`normalize`/`dot` also accept scalar float; `math/slerp` is float2/float3 only (float4: `math/quatSlerp`); `math/matDecompose` has no `isValid` output; trig/hyperbolic/exp/log/sqrt/cbrt/pow/rad/deg/smoothStep reject matrices; `event/send`/`event/receive` payload sockets come only from the event declaration; `event/onSelect` has no `selectedNodeIndex` output and no `stopPropagation` configuration (use `event/stopPropagation`, which now cancels select/hover bubbling to ancestors); float2/float3 `vectorSlerp` follows the spec algorithms.
 
 ## 0.4.2
 
