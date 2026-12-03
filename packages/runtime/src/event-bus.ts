@@ -3,7 +3,7 @@
 // Purely additive: a RuntimeGraph that never joins a bus behaves exactly as
 // before (RuntimeGraph.onEventSent stays undefined).
 import { cloneValue, EventBus, isPublicEventId, type EventBusMember, type Value } from "@gltfi/kernel";
-import { executeFlow, type EventPayload, type RuntimeGraph } from "./interpreter.js";
+import { executeFlow, withLegacyFields, type EventPayload, type RuntimeGraph } from "./interpreter.js";
 
 export { EventBus, isPublicEventId };
 export type { EventBusMember };
@@ -42,25 +42,13 @@ export function createEventBusMember(runtime: RuntimeGraph, bus: EventBus, name?
       }
       const payload: EventPayload = { values: {} };
       for (const key of Object.keys(sockets(index))) {
-        payload.values![key] = cloneValue(values[key]);
+        // Spec L4573-L4586: sockets the sender did not provide reset to the
+        // declared initial/type-default value (done via cloneValue only when present).
+        if (values[key]) {
+          payload.values![key] = cloneValue(values[key]);
+        }
       }
-      const num = (key: string): number | undefined => {
-        const v = payload.values![key];
-        return v ? Number((v.data as unknown[])[0]) : undefined;
-      };
-      const b = payload.values!.boolParameter;
-      if (b) {
-        payload.boolParameter = Boolean((b.data as unknown[])[0]);
-      }
-      if (num("intParameter") !== undefined) {
-        payload.intParameter = Math.trunc(num("intParameter") as number);
-      }
-      if (num("floatParameter") !== undefined) {
-        payload.floatParameter = num("floatParameter");
-      }
-      if (num("expectedDuration") !== undefined) {
-        payload.expectedDuration = num("expectedDuration");
-      }
+      withLegacyFields(payload);
       runtime.eventPayloads.set(index, payload);
       const eventRef = `event:custom:${index}`;
       runtime.stoppedEvents.delete(eventRef);

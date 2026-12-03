@@ -23,7 +23,7 @@ describe("InteractivityRuntime.setSelection bubbling", () => {
   // handlers (one per scene node) each wired to a variable/set node that
   // flips a dedicated bool variable to true when that handler fires —
   // firing order/inclusion is read back from `runtime.getVariable(i)`.
-  function buildGraph(midStopsPropagation: boolean): Graph {
+  function buildGraph(midStopsPropagation: boolean, stopImmediate = false): Graph {
     const BOOL = 0;
     return {
       types: [{ signature: "bool" }],
@@ -32,19 +32,26 @@ describe("InteractivityRuntime.setSelection bubbling", () => {
         { id: "firedMid", type: BOOL, value: [false] },
         { id: "firedLeaf", type: BOOL, value: [false] }
       ],
-      declarations: [{ op: "event/onSelect" }, { op: "variable/set" }],
+      declarations: [{ op: "event/onSelect" }, { op: "variable/set" }, { op: "event/stopPropagation" }],
       nodes: [
         // 0: onSelect(nodeIndex=0) -> setVar(firedRoot)
-        { declaration: 0, configuration: { nodeIndex: { value: [0] } }, flows: { out: { node: 3, socket: "in" } } },
-        // 1: onSelect(nodeIndex=1, stopPropagation=midStopsPropagation) -> setVar(firedMid)
+        { declaration: 0, configuration: { nodeIndex: { value: [0] } }, flows: { out: { node: 4, socket: "in" } } },
+        // 1: onSelect(nodeIndex=1) -> [event/stopPropagation(event=node1.event)] -> setVar(firedMid)
+        // Spec L4504-L4547: stopPropagation is a node, not a configuration property.
         {
           declaration: 0,
-          configuration: { nodeIndex: { value: [1] }, stopPropagation: { value: [midStopsPropagation] } },
-          flows: { out: { node: 4, socket: "in" } }
+          configuration: { nodeIndex: { value: [1] } },
+          flows: { out: midStopsPropagation ? { node: 3, socket: "in" } : { node: 5, socket: "in" } }
         },
         // 2: onSelect(nodeIndex=2) -> setVar(firedLeaf)
-        { declaration: 0, configuration: { nodeIndex: { value: [2] } }, flows: { out: { node: 5, socket: "in" } } },
-        // 3/4/5: variable/set literal true into var 0/1/2 respectively.
+        { declaration: 0, configuration: { nodeIndex: { value: [2] } }, flows: { out: { node: 6, socket: "in" } } },
+        // 3: event/stopPropagation (only reachable when midStopsPropagation)
+        {
+          declaration: 2,
+          values: { stopImmediate: lit(BOOL, [stopImmediate]), event: { node: 1, socket: "event" } },
+          flows: { out: { node: 5, socket: "in" } }
+        },
+        // 4/5/6: variable/set literal true into var 0/1/2 respectively.
         { declaration: 1, configuration: { variables: { value: [0] } }, values: { "0": lit(BOOL, [true]) } },
         { declaration: 1, configuration: { variables: { value: [1] } }, values: { "1": lit(BOOL, [true]) } },
         { declaration: 1, configuration: { variables: { value: [2] } }, values: { "2": lit(BOOL, [true]) } }
@@ -54,13 +61,28 @@ describe("InteractivityRuntime.setSelection bubbling", () => {
 
   const scene = { nodes: [{ children: [1] }, { children: [2] }, {}] };
 
-  it("fires deepest-first and stops bubbling once a stopPropagation:true handler fires", () => {
+  it("fires deepest-first and stops bubbling once a handler executes event/stopPropagation", () => {
     const graph = buildGraph(true);
     const runtime = new InteractivityRuntime(graph, scene);
     runtime.setSelection(2, [1, 2, 3]);
     expect(runtime.getVariable(2)?.data).toEqual([true]); // leaf (hit node) fired
     expect(runtime.getVariable(1)?.data).toEqual([true]); // mid fired (and stopped further bubbling)
     expect(runtime.getVariable(0)?.data).toEqual([false]); // root must NOT fire
+  });
+
+  it("stopImmediate=true also stops bubbling to ancestors", () => {
+    const runtime = new InteractivityRuntime(buildGraph(true, true), scene);
+    runtime.setSelection(2, [1, 2, 3]);
+    expect(runtime.getVariable(2)?.data).toEqual([true]);
+    expect(runtime.getVariable(1)?.data).toEqual([true]);
+    expect(runtime.getVariable(0)?.data).toEqual([false]);
+  });
+
+  it("a stopPropagation occurrence does not leak into the next selection", () => {
+    const runtime = new InteractivityRuntime(buildGraph(true), scene);
+    runtime.setSelection(2, [1, 2, 3]);
+    runtime.setSelection(0, [0, 0, 0]);
+    expect(runtime.getVariable(0)?.data).toEqual([true]);
   });
 
   it("without stopPropagation, bubbling reaches every ancestor handler", () => {

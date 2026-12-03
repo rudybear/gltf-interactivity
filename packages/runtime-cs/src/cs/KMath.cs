@@ -46,72 +46,86 @@ public static class KMath
         };
     }
 
+    // math/slerp for float2 and float3 only (spec L1684-L1748); mirrors kernel
+    // vectorSlerp (packages/kernel/src/math.ts) line for line.
     public static double[] VectorSlerp(double[] a, double[] b, double t)
     {
-        int n = Math.Max(a.Length, b.Length);
+        const double EPS = 1e-6; // implementation-defined "close to" threshold
         double la = Hypot(a);
         double lb = Hypot(b);
-        if (la == 0 || lb == 0)
+        double[] Lerp()
         {
-            double[] outv = new double[n];
-            for (int i = 0; i < n; i++)
+            var o = new double[a.Length];
+            for (int i = 0; i < a.Length; i++)
             {
-                double ai = i < a.Length ? a[i] : 0;
-                double bi = i < b.Length ? b[i] : 0;
-                outv[i] = ai + (bi - ai) * t;
+                o[i] = (1 - t) * a[i] + t * (i < b.Length ? b[i] : 0);
             }
-            return outv;
+            return o;
         }
-        double[] na = new double[a.Length];
-        for (int i = 0; i < a.Length; i++)
+        // Step 2 (spec L1696, L1727): zero-length fallback to plain lerp.
+        if (la < EPS || lb < EPS)
         {
-            na[i] = a[i] / la;
+            return Lerp();
         }
-        double[] nb = new double[b.Length];
-        for (int i = 0; i < b.Length; i++)
+        var na = new double[a.Length];
+        for (int i = 0; i < a.Length; i++) na[i] = a[i] / la;
+        var nb = new double[b.Length];
+        for (int i = 0; i < b.Length; i++) nb[i] = b[i] / lb;
+        double L = (1 - t) * la + t * lb;
+        if (a.Length == 2)
         {
-            nb[i] = b[i] / lb;
-        }
-        double mag = la + (lb - la) * t;
-        double d = 0.0;
-        for (int i = 0; i < na.Length; i++)
-        {
-            d += na[i] * (i < nb.Length ? nb[i] : 0);
-        }
-        d = Numeric.FMax(-1, Numeric.FMin(1, d));
-        if (d > 1 - 1e-6)
-        {
-            double[] lerped = new double[n];
-            for (int i = 0; i < n; i++)
+            // float2 algorithm (spec L1688-L1717): signed angle, 2D rotation of a-hat.
+            double theta = Math.Acos(na[0] * nb[0] + na[1] * nb[1]);
+            if (na[0] * nb[1] - na[1] * nb[0] < 0)
             {
-                double nai = i < na.Length ? na[i] : 0;
-                double nbi = i < nb.Length ? nb[i] : 0;
-                lerped[i] = nai + (nbi - nai) * t;
+                theta = -theta;
             }
-            double length = Hypot(lerped);
-            if (length == 0)
-            {
-                length = 1;
-            }
-            double[] result = new double[lerped.Length];
-            for (int i = 0; i < lerped.Length; i++)
-            {
-                result[i] = (lerped[i] / length) * mag;
-            }
-            return result;
+            double c2 = Math.Cos(t * theta);
+            double s2 = Math.Sin(t * theta);
+            return new[] { (na[0] * c2 - na[1] * s2) * L, (na[0] * s2 + na[1] * c2) * L };
         }
-        double omega = Numeric.SafeAcos(d);
-        double sinOmega = Math.Sin(omega);
-        double ka = Math.Sin(omega * (1 - t)) / sinOmega;
-        double kb = Math.Sin(omega * t) / sinOmega;
-        double[] outArr = new double[n];
-        for (int i = 0; i < n; i++)
+        // float3 algorithm (spec L1719-L1748).
+        double d = na[0] * nb[0] + na[1] * nb[1] + na[2] * nb[2];
+        if (d > 1 - EPS)
         {
-            double nai = i < na.Length ? na[i] : 0;
-            double nbi = i < nb.Length ? nb[i] : 0;
-            outArr[i] = (nai * ka + nbi * kb) * mag;
+            return Lerp(); // step 5
         }
-        return outArr;
+        double[] r;
+        if (d < -1 + EPS)
+        {
+            // step 6: any unit vector perpendicular to a-hat (cross with the least-aligned axis).
+            double ax = Math.Abs(na[0]), ay = Math.Abs(na[1]), az = Math.Abs(na[2]);
+            double[] axis = ax <= ay && ax <= az ? new double[] { 1, 0, 0 } : ay <= az ? new double[] { 0, 1, 0 } : new double[] { 0, 0, 1 };
+            r = new[]
+            {
+                na[1] * axis[2] - na[2] * axis[1],
+                na[2] * axis[0] - na[0] * axis[2],
+                na[0] * axis[1] - na[1] * axis[0]
+            };
+        }
+        else
+        {
+            r = new[]
+            {
+                na[1] * nb[2] - na[2] * nb[1],
+                na[2] * nb[0] - na[0] * nb[2],
+                na[0] * nb[1] - na[1] * nb[0]
+            };
+        }
+        double rl = Hypot(r);
+        for (int i = 0; i < 3; i++) r[i] /= rl;
+        // steps 8-10: rotate a-hat about r by c*acos(d) (Rodrigues), scale by L.
+        double angle = t * Math.Acos(Math.Max(-1, Math.Min(1, d)));
+        double cs = Math.Cos(angle);
+        double sn = Math.Sin(angle);
+        double[] rxa = { r[1] * na[2] - r[2] * na[1], r[2] * na[0] - r[0] * na[2], r[0] * na[1] - r[1] * na[0] };
+        double rda = r[0] * na[0] + r[1] * na[1] + r[2] * na[2];
+        var res = new double[3];
+        for (int i = 0; i < 3; i++)
+        {
+            res[i] = (na[i] * cs + rxa[i] * sn + r[i] * rda * (1 - cs)) * L;
+        }
+        return res;
     }
 
     public static double[] QuatSlerp(double[] a, double[] b, double t)
@@ -367,7 +381,8 @@ public static class KMath
         return !double.IsNaN(x) && !double.IsInfinity(x);
     }
 
-    public static (double[] Translation, double[] Rotation, double[] Scale, bool IsValid) Mat4Decompose(double[] mat)
+    // Spec L1884: outputs translation, rotation, scale only (no isValid).
+    public static (double[] Translation, double[] Rotation, double[] Scale) Mat4Decompose(double[] mat)
     {
         double[] translationOut = new double[] { mat[12], mat[13], mat[14] };
         double sx = Hypot(mat[0], mat[1], mat[2]);
@@ -376,7 +391,7 @@ public static class KMath
 
         if (!Finite(sx) || !Finite(sy) || !Finite(sz) || sx == 0 || sy == 0 || sz == 0)
         {
-            return (translationOut, new double[] { 0, 0, 0, 1 }, new double[] { sx, sy, sz }, false);
+            return (translationOut, new double[] { 0, 0, 0, 1 }, new double[] { sx, sy, sz });
         }
         double b00 = mat[0] / sx;
         double b10 = mat[1] / sx;
@@ -418,22 +433,25 @@ public static class KMath
             double s = Numeric.SafeSqrt(1 + b22 - b00 - b11) * 2;
             rotation = new double[] { (b02 + b20) / s, (b12 + b21) / s, 0.25 * s, (b10 - b01) / s };
         }
-        return (translationOut, QuatNormalize(rotation), scale, true);
+        return (translationOut, QuatNormalize(rotation), scale);
     }
 
-    public static double[] TransformVec3(double[] mat, double[] vec)
+    // math/transform (spec L1652-L1683): vec is float2/3/4, mat the matching
+    // column-major float2x2/3x3/4x4; out[row] = sum_col mat[col*n+row]*vec[col].
+    public static double[] TransformVec(double[] vec, double[] mat)
     {
-        double x = vec[0];
-        double y = vec[1];
-        double z = vec[2];
-        double w = vec.Length > 3 ? vec[3] : 1;
-        return new double[]
+        int n = vec.Length;
+        var o = new double[n];
+        for (int row = 0; row < n; row++)
         {
-            mat[0] * x + mat[4] * y + mat[8] * z + mat[12] * w,
-            mat[1] * x + mat[5] * y + mat[9] * z + mat[13] * w,
-            mat[2] * x + mat[6] * y + mat[10] * z + mat[14] * w,
-            mat[3] * x + mat[7] * y + mat[11] * z + mat[15] * w,
-        };
+            double sum = 0;
+            for (int col = 0; col < n; col++)
+            {
+                sum += mat[col * n + row] * vec[col];
+            }
+            o[row] = sum;
+        }
+        return o;
     }
 
     public static double[] QuatFromAxisAngle(double[] axis, double angle)

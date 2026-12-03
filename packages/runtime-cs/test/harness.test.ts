@@ -172,6 +172,38 @@ describe.runIf(dotnetBin !== null)("GltfiRuntime.M numeric-semantics parity (via
     expect(await evalM("Max", [1, NaN])).toBeNaN();
   });
 
+  it("math/transform is (vector, matrix) column-major, dimension-matched (spec L1652-L1683)", async () => {
+    // float2 x float2x2: out[row] = sum_col mat[col*2+row]*vec[col]
+    expect(await evalM("Transform", [[1, 2], [1, 2, 3, 4]])).toEqual([7, 10]);
+    expect(await evalM("Transform", [[1, 2, 3], [1, 0, 0, 0, 2, 0, 0, 0, 3]])).toEqual([1, 4, 9]);
+    // float4 x float4x4: no implicit w; translation column only affects w-scaled terms.
+    const m4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 6, 7, 1];
+    expect(await evalM("Transform", [[1, 1, 1, 0], m4])).toEqual([1, 1, 1, 0]);
+    expect(await evalM("Transform", [[1, 1, 1, 1], m4])).toEqual([6, 7, 8, 1]);
+  });
+
+  it("math/mix is component-wise with a same-typed c (spec L803) and NaN propagates", async () => {
+    expect(await evalM("Mix", [[0, 10], [10, 20], [0.5, 0.0]])).toEqual([5, 10]);
+    expect(await evalM("Mix", [0, 10, 0.25])).toBe(2.5);
+    expect(await evalM("Mix", [NaN, 1, 0.5])).toBeNaN();
+  });
+
+  it("math/length, normalize, dot accept scalar float (spec L1485-L1570)", async () => {
+    expect(await evalM("Length", [-3])).toBe(3);
+    expect(await evalM("Dot", [-3, 2])).toBe(-6);
+    expect(await evalM("Length", [[3, 4]])).toBe(5);
+  });
+
+  it("math/slerp float2/float3 follows spec L1684-L1748", async () => {
+    const r2 = (await evalM("Slerp", [[1, 0], [0, 1], 0.5])) as unknown as number[];
+    expect(r2[0]).toBeCloseTo(Math.SQRT1_2, 9);
+    expect(r2[1]).toBeCloseTo(Math.SQRT1_2, 9);
+    const r3 = (await evalM("Slerp", [[2, 0, 0], [0, 4, 0], 0.5])) as unknown as number[];
+    expect(r3[0]).toBeCloseTo(3 * Math.SQRT1_2, 9);
+    expect(r3[1]).toBeCloseTo(3 * Math.SQRT1_2, 9);
+    expect(r3[2]).toBeCloseTo(0, 9);
+  });
+
   it("draws the exact same LCG sequence as the TS oracle's default seed", async () => {
     const source = [
       "using GltfiRuntime;",
@@ -281,6 +313,55 @@ describe.runIf(dotnetBin !== null)("GltfiRuntime.Engine end-to-end smoke test", 
     const v2 = await harness.request({ cmd: "get_var", i: 2 });
     const v3 = await harness.request({ cmd: "get_var", i: 3 });
     expect([(v1.data as unknown[])[0], (v2.data as unknown[])[0], (v3.data as unknown[])[0]]).toEqual([1, 2, 3]);
+  });
+});
+
+describe.runIf(dotnetBin !== null)("select bubbling + event/stopPropagation (spec L4504-L4547)", () => {
+  let harness: AsyncHarness;
+  beforeAll(() => {
+    ensureHarnessBuilt(dotnetBin!);
+    harness = new AsyncHarness(dotnetBin!);
+  });
+  afterAll(() => harness.dispose());
+
+  // Nodes: 0 -> 1 -> 2 (2 is the deepest). Handlers append a digit to v0
+  // (v0 = v0*10 + k) so v0 records the exact dispatch order.
+  const source = (h1Stop: string): string =>
+    [
+      "using GltfiRuntime;",
+      "namespace GltfiCompiled;",
+      "public static class Module",
+      "{",
+      "    public static void Build(Engine rt)",
+      "    {",
+      "        rt.DeclareVar(\"float\", 0.0);",
+      "        void H(int k) { rt.SetVarFloat(0, rt.GetVarFloat(0) * 10 + k); }",
+      "        rt.OnSelect(2, false, p => { H(1); " + h1Stop + " });",
+      "        rt.OnSelect(2, false, p => { H(2); });",
+      "        rt.OnSelect(1, false, p => { H(3); });",
+      "        rt.OnSelect(0, false, p => { H(4); });",
+      "    }",
+      "}",
+      ""
+    ].join("\n");
+  const gltf = { nodes: [{ children: [1] }, { children: [2] }, {}] };
+
+  async function run(h1Stop: string): Promise<number> {
+    await harness.request({ cmd: "load", source: source(h1Stop), gltf, bin_b64: null });
+    await harness.request({ cmd: "start" });
+    await harness.request({ cmd: "fire_select", node: 2 });
+    const resp = await harness.request({ cmd: "get_var", i: 0 });
+    return decNum((resp.data as unknown[])[0]);
+  }
+
+  it("without stopPropagation every ancestor level runs deepest-first", async () => {
+    expect(await run("")).toBe(1234);
+  });
+  it("stopImmediate=false stops ancestor levels but finishes this level's handlers", async () => {
+    expect(await run('rt.StopPropagation("event:onSelect", false);')).toBe(12);
+  });
+  it("stopImmediate=true also skips this level's remaining handlers", async () => {
+    expect(await run('rt.StopPropagation("event:onSelect", true);')).toBe(1);
   });
 });
 

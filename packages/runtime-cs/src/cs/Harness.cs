@@ -16,6 +16,7 @@
 //   {"cmd":"get_var", "i":<int>}
 //   {"cmd":"sent_events"}
 //   {"cmd":"event_defaults"}
+//   {"cmd":"fire_select", "node":<int>}   -- vitest select-bubbling checks only
 //   {"cmd":"eval_m", "fn":<str>, "args":[...]}   -- vitest math-parity spot checks only
 //   {"cmd":"ast", "source":<str>}   -- @gltfi/parse-cs's own AST fetch (see below)
 //   {"cmd":"ping"}
@@ -263,6 +264,12 @@ internal sealed class Harness
     {
         _engine.Start();
         return new JsonObject { ["ok"] = true, ["time"] = EncodeNum(_engine.Time) };
+    }
+
+    private JsonObject CmdFireSelect(JsonObject req)
+    {
+        _engine.FireSelect((int)DecodeNum(req["node"]!), new double[] { 0, 0, 0 });
+        return new JsonObject { ["ok"] = true };
     }
 
     private JsonObject CmdAdvance(JsonObject req)
@@ -643,6 +650,7 @@ internal sealed class Harness
             "load" => CmdLoad(req),
             "reset" => CmdReset(req),
             "start" => CmdStart(req),
+            "fire_select" => CmdFireSelect(req),
             "advance" => CmdAdvance(req),
             "time" => CmdTime(req),
             "variable_count" => CmdVariableCount(req),

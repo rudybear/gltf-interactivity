@@ -27,14 +27,17 @@
 # mirrors packages/runtime-lib/src/engine.ts's per-op case exactly (via
 # engine.py, its closest-syntax sibling).
 #
-# Scope note: KHR_node_selectability/hoverability EXECUTION (actually
-# firing onSelect/onHoverIn/onHoverOut) is intentionally NOT ported here,
-# same as the Lua/Python/C# backends — the official conformance corpus this
-# backend targets never exercises it, and this runtime has no DOM/pointer-
-# input concept to drive it from. @gltfi/emit-gd DOES emit rt.on_select/
-# on_hover_in/on_hover_out REGISTRATION calls (R4 #20-4 — authoring parity
-# with emit-ts), so no-op-tolerant stubs exist below purely so emitted
-# modules load and run; they never fire.
+# Scope note: KHR_node_selectability/hoverability. The conformance corpus
+# never exercises UserInteractions and this runtime has no pointer-input
+# concept of its own, but a host CAN drive the handlers registered through
+# rt.on_select/on_hover_in/on_hover_out via fire_select/fire_hover_in/
+# fire_hover_out (deepest-first bubbling along the node's ancestor chain).
+# Bubbling honors spec event/stopPropagation (spec L4504-L4547): a handler
+# that runs it (stopImmediate false OR true) stops bubbling to the next
+# ancestor level; stopImmediate=true also skips the not-yet-run handlers of
+# the same event. The compile-time `stop_propagation` flag of on_select is
+# source-language sugar that keeps its old behavior (stop after the
+# registering level).
 extends RefCounted
 
 const Pointer = preload("res://pointer.gd")
@@ -58,6 +61,14 @@ var _sent_events: Array = []
 var _event_out_registers: Dictionary = {}
 var _last_payload_by_index: Dictionary = {}
 var _gltf
+# Select/hover dispatch state (spec L4504-L4547 event/stopPropagation).
+var _select_handlers: Dictionary = {}  # node_index -> Array[{fn, stop}]
+var _hover_in_handlers: Dictionary = {}
+var _hover_out_handlers: Dictionary = {}
+var _hover_index: int = -1
+var _dispatch_ref: String = ""
+var _dispatch_stop: bool = false
+var _dispatch_stop_immediate: bool = false
 var _glb_bin
 var _random_state: int
 var _stopped_events: Dictionary = {}  # set-like
@@ -376,26 +387,111 @@ func on_receive(event_index: int, fn: Callable) -> void:
 	_on_receive_handlers[event_index].append(fn)
 
 
-# KHR_node_selectability/hoverability registration stubs — this backend
-# never FIRES select/hover (see this file's own "Scope note" header: no
-# DOM/pointer-input concept exists here, and the conformance corpus this
-# backend targets never exercises UserInteractions), but @gltfi/emit-gd now
-# emits rt.on_select/on_hover_in/on_hover_out registrations (R4 #20-4 —
-# GDScript backend authoring parity with emit-ts), so these must exist
-# purely so an emitted module LOADS without a missing-method error. The
-# handler Callable is intentionally discarded (not stored anywhere) —
-# registering it would have no observable effect since nothing ever calls
-# it.
-func on_select(_node_index: int, _stop_propagation: bool, _fn: Callable) -> void:
-	pass
+# KHR_node_selectability/hoverability handler registration; node_index is
+# the node the handler's event/onSelect|onHoverIn|onHoverOut node was
+# configured with. Driven by fire_select/fire_hover_in/fire_hover_out below.
+func on_select(node_index: int, stop_propagation: bool, fn: Callable) -> void:
+	if not _select_handlers.has(node_index):
+		_select_handlers[node_index] = []
+	_select_handlers[node_index].append({"fn": fn, "stop": stop_propagation})
 
 
-func on_hover_in(_node_index: int, _fn: Callable) -> void:
-	pass
+func on_hover_in(node_index: int, fn: Callable) -> void:
+	if not _hover_in_handlers.has(node_index):
+		_hover_in_handlers[node_index] = []
+	_hover_in_handlers[node_index].append({"fn": fn, "stop": false})
 
 
-func on_hover_out(_node_index: int, _fn: Callable) -> void:
-	pass
+func on_hover_out(node_index: int, fn: Callable) -> void:
+	if not _hover_out_handlers.has(node_index):
+		_hover_out_handlers[node_index] = []
+	_hover_out_handlers[node_index].append({"fn": fn, "stop": false})
+
+
+# Node ancestor chain, deepest first (node_index itself, then its parent,
+# ...), from the gltf nodes[].children links.
+func _ancestor_chain(node_index: int) -> Array:
+	var chain := []
+	var nodes = _gltf.get("nodes") if _gltf is Dictionary else null
+	if node_index < 0 or not (nodes is Array):
+		return chain
+	var parents := []
+	parents.resize(nodes.size())
+	parents.fill(-1)
+	for i in range(nodes.size()):
+		var kids = nodes[i].get("children") if nodes[i] is Dictionary else null
+		if kids is Array:
+			for c in kids:
+				var ci := int(c)
+				if ci >= 0 and ci < parents.size():
+					parents[ci] = i
+	var cur := node_index
+	while cur >= 0 and cur < parents.size() and chain.size() <= parents.size():
+		chain.append(cur)
+		cur = parents[cur]
+	return chain
+
+
+# Runs one ancestor level's handlers under the stopPropagation protocol.
+# Returns true when bubbling must stop after this level.
+func _run_level(event_ref: String, handlers: Array, params) -> bool:
+	_dispatch_ref = event_ref
+	_dispatch_stop = false
+	_dispatch_stop_immediate = false
+	var stop := false
+	for h in handlers.duplicate():
+		h["fn"].call(params)
+		if h["stop"]:
+			stop = true
+		if _dispatch_stop_immediate:
+			break  # skip remaining handlers of this event (spec L4504-L4547)
+	stop = stop or _dispatch_stop
+	_dispatch_ref = ""
+	return stop
+
+
+func fire_select(node_index: int, point: Array, ray_origin = null, controller_index: int = 0) -> void:
+	if node_index < 0:
+		return
+	var params := {
+		"selectedNode": "/nodes/%d" % node_index,
+		"controllerIndex": controller_index,
+		"selectionPoint": point.duplicate(),
+		"selectionRayOrigin": ray_origin.duplicate() if ray_origin is Array else [NAN, NAN, NAN],
+	}
+	for target in _ancestor_chain(node_index):
+		var hs: Array = _select_handlers.get(target, [])
+		if hs.is_empty():
+			continue
+		if _run_level("event:onSelect", hs, params):
+			break
+
+
+func fire_hover_in(node_index: int, _point = null, controller_index: int = 0) -> void:
+	var previous := _hover_index
+	if node_index == previous:
+		return
+	_hover_index = node_index
+	var prev_chain := _ancestor_chain(previous)
+	var next_chain := _ancestor_chain(node_index)
+	if previous >= 0:
+		var out_p := {"hoveredNode": "/nodes/%d" % previous, "controllerIndex": controller_index}
+		for target in prev_chain:
+			if next_chain.has(target):
+				continue
+			if _run_level("event:onHoverOut", _hover_out_handlers.get(target, []), out_p):
+				break
+	if node_index >= 0:
+		var in_p := {"hoveredNode": "/nodes/%d" % node_index, "controllerIndex": controller_index}
+		for target in next_chain:
+			if prev_chain.has(target):
+				continue
+			if _run_level("event:onHoverIn", _hover_in_handlers.get(target, []), in_p):
+				break
+
+
+func fire_hover_out() -> void:
+	fire_hover_in(-1)
 
 
 # Combined signature covering the additive `(event_index, payload)` and
@@ -432,6 +528,13 @@ func log_msg(template: String, args: Array = []) -> void:
 
 
 func stop_propagation(event_ref: String, stop_immediate: bool) -> void:
+	# Select/hover dispatch in progress (spec L4504-L4547): any stopImmediate
+	# value stops bubbling to ancestor levels; stopImmediate=true also skips
+	# this event's remaining handlers.
+	if _dispatch_ref != "" and event_ref == _dispatch_ref:
+		_dispatch_stop = true
+		_dispatch_stop_immediate = _dispatch_stop_immediate or stop_immediate
+		return
 	if stop_immediate and event_ref != "":
 		_stopped_events[event_ref] = true
 

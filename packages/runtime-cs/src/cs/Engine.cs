@@ -37,14 +37,16 @@
 // to an empty dict — no positional-shape sniffing needed anywhere in this
 // file.
 //
-// Scope note: KHR_node_selectability/hoverability EXECUTION (actually firing
-// onSelect/onHoverIn/onHoverOut) is intentionally NOT ported here, matching
-// every other backend in this monorepo (viewer-only, never exercised by the
-// conformance corpus, and this runtime has no DOM/pointer-input concept to
-// drive it from). @gltfi/emit-cs DOES emit rt.OnSelect/OnHoverIn/OnHoverOut
-// REGISTRATION calls (R4 #20-4 — authoring parity with emit-ts), so
-// SelectParams/HoverParams plus no-op-tolerant registration stubs exist
-// below purely so emitted modules compile and run; they never fire.
+// Scope note: KHR_node_selectability/hoverability. The conformance corpus
+// never exercises UserInteractions and this runtime has no pointer-input
+// concept of its own, but a host CAN drive the handlers registered through
+// rt.OnSelect/OnHoverIn/OnHoverOut via FireSelect/FireHoverIn/FireHoverOut
+// (deepest-first bubbling along the node's ancestor chain). Bubbling honors
+// spec event/stopPropagation (spec L4504-L4547): a handler that runs it
+// (stopImmediate false OR true) stops bubbling to the next ancestor level;
+// stopImmediate=true also skips the not-yet-run handlers of the same event.
+// The compile-time `stopPropagation` flag of OnSelect is source-language
+// sugar that keeps its old behavior (stop after the registering level).
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -158,14 +160,12 @@ public readonly struct SentEvent
 public readonly struct SelectParams
 {
     public readonly string SelectedNode;
-    public readonly int SelectedNodeIndex;
     public readonly int ControllerIndex;
     public readonly double[] SelectionPoint;
     public readonly double[] SelectionRayOrigin;
-    public SelectParams(string selectedNode, int selectedNodeIndex, int controllerIndex, double[] selectionPoint, double[] selectionRayOrigin)
+    public SelectParams(string selectedNode, int controllerIndex, double[] selectionPoint, double[] selectionRayOrigin)
     {
         SelectedNode = selectedNode;
-        SelectedNodeIndex = selectedNodeIndex;
         ControllerIndex = controllerIndex;
         SelectionPoint = selectionPoint;
         SelectionRayOrigin = selectionRayOrigin;
@@ -219,6 +219,14 @@ public sealed class Engine
     private readonly Dictionary<string, object> _eventOutRegisters = new();
     private readonly Dictionary<int, EventPayload> _lastPayloadByIndex = new();
     private readonly HashSet<string> _stoppedEvents = new();
+    // Select/hover dispatch state (spec L4504-L4547 event/stopPropagation).
+    private readonly Dictionary<int, List<(Action<SelectParams> Fn, bool StopPropagation)>> _selectHandlers = new();
+    private readonly Dictionary<int, List<Action<HoverParams>>> _hoverInHandlers = new();
+    private readonly Dictionary<int, List<Action<HoverParams>>> _hoverOutHandlers = new();
+    private int _hoverIndex = -1;
+    private string? _dispatchRef;
+    private bool _dispatchStop;
+    private bool _dispatchStopImmediate;
     private readonly Dictionary<int, DelayState> _delayOwners = new();
     private readonly Dictionary<int, (double Playhead, double VirtualPlayhead)> _animationPlayheads = new();
 
@@ -414,20 +422,117 @@ public sealed class Engine
         _onReceiveHandlers[eventIndex].Add(fn);
     }
 
-    // KHR_node_selectability/hoverability registration stubs — this backend
-    // never FIRES select/hover (see this file's own "Scope note" header: no
-    // DOM/pointer-input concept exists here, and the conformance corpus this
-    // backend targets never exercises UserInteractions), but @gltfi/emit-cs
-    // now emits rt.OnSelect/OnHoverIn/OnHoverOut registrations (R4 #20-4 —
-    // C# backend authoring parity with emit-ts), so these must exist purely
-    // so an emitted module COMPILES and RUNS. The handler delegate is
-    // intentionally discarded (not stored anywhere) — registering it would
-    // have no observable effect since nothing ever calls it.
-    public void OnSelect(int nodeIndex, bool stopPropagation, Action<SelectParams> fn) { }
+    // KHR_node_selectability/hoverability handler registration; `nodeIndex`
+    // is the node the handler's event/onSelect|onHoverIn|onHoverOut node was
+    // configured with. Driven by FireSelect/FireHoverIn/FireHoverOut below.
+    public void OnSelect(int nodeIndex, bool stopPropagation, Action<SelectParams> fn)
+    {
+        if (!_selectHandlers.TryGetValue(nodeIndex, out var list)) _selectHandlers[nodeIndex] = list = new();
+        list.Add((fn, stopPropagation));
+    }
 
-    public void OnHoverIn(int nodeIndex, Action<HoverParams> fn) { }
+    public void OnHoverIn(int nodeIndex, Action<HoverParams> fn)
+    {
+        if (!_hoverInHandlers.TryGetValue(nodeIndex, out var list)) _hoverInHandlers[nodeIndex] = list = new();
+        list.Add(fn);
+    }
 
-    public void OnHoverOut(int nodeIndex, Action<HoverParams> fn) { }
+    public void OnHoverOut(int nodeIndex, Action<HoverParams> fn)
+    {
+        if (!_hoverOutHandlers.TryGetValue(nodeIndex, out var list)) _hoverOutHandlers[nodeIndex] = list = new();
+        list.Add(fn);
+    }
+
+    // Node ancestor chain, deepest first (nodeIndex itself, then its parent,
+    // ...), from the gltf `nodes[].children` links.
+    private List<int> AncestorChain(int nodeIndex)
+    {
+        var chain = new List<int>();
+        var nodes = (_gltf as JsonObject)?["nodes"] as JsonArray;
+        if (nodeIndex < 0 || nodes == null) return chain;
+        var parents = new int[nodes.Count];
+        Array.Fill(parents, -1);
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            if ((nodes[i] as JsonObject)?["children"] is JsonArray kids)
+            {
+                foreach (var c in kids)
+                {
+                    var ci = c?.GetValue<int>() ?? -1;
+                    if (ci >= 0 && ci < parents.Length) parents[ci] = i;
+                }
+            }
+        }
+        var cur = nodeIndex;
+        while (cur >= 0 && cur < parents.Length && chain.Count <= parents.Length)
+        {
+            chain.Add(cur);
+            cur = parents[cur];
+        }
+        return chain;
+    }
+
+    // Runs `handlers` (one ancestor level) under the stopPropagation protocol.
+    // Returns true when bubbling must stop after this level.
+    private bool RunLevel<T>(string eventRef, IEnumerable<T> handlers, Action<T> invoke, Func<T, bool>? compileTimeStop = null)
+    {
+        _dispatchRef = eventRef;
+        _dispatchStop = false;
+        _dispatchStopImmediate = false;
+        var stop = false;
+        foreach (var h in handlers)
+        {
+            invoke(h);
+            if (compileTimeStop != null && compileTimeStop(h)) stop = true;
+            if (_dispatchStopImmediate) break; // skip remaining handlers of this event (spec L4504-L4547)
+        }
+        stop |= _dispatchStop;
+        _dispatchRef = null;
+        return stop;
+    }
+
+    public void FireSelect(int nodeIndex, double[] point, double[]? rayOrigin = null, int controllerIndex = 0)
+    {
+        if (nodeIndex < 0) return;
+        var p = new SelectParams($"/nodes/{nodeIndex}", controllerIndex, (double[])point.Clone(),
+            rayOrigin != null ? (double[])rayOrigin.Clone() : new[] { double.NaN, double.NaN, double.NaN });
+        foreach (var target in AncestorChain(nodeIndex))
+        {
+            if (!_selectHandlers.TryGetValue(target, out var hs) || hs.Count == 0) continue;
+            if (RunLevel("event:onSelect", hs.ToArray(), h => h.Fn(p), h => h.StopPropagation)) break;
+        }
+    }
+
+    public void FireHoverIn(int nodeIndex, double[]? point = null, int controllerIndex = 0)
+    {
+        var previous = _hoverIndex;
+        if (nodeIndex == previous) return;
+        _hoverIndex = nodeIndex;
+        var prevChain = AncestorChain(previous);
+        var nextChain = AncestorChain(nodeIndex);
+        if (previous >= 0)
+        {
+            var outP = new HoverParams($"/nodes/{previous}", controllerIndex);
+            foreach (var target in prevChain)
+            {
+                if (nextChain.Contains(target)) continue;
+                if (!_hoverOutHandlers.TryGetValue(target, out var hs)) continue;
+                if (RunLevel("event:onHoverOut", hs.ToArray(), h => h(outP))) break;
+            }
+        }
+        if (nodeIndex >= 0)
+        {
+            var inP = new HoverParams($"/nodes/{nodeIndex}", controllerIndex);
+            foreach (var target in nextChain)
+            {
+                if (prevChain.Contains(target)) continue;
+                if (!_hoverInHandlers.TryGetValue(target, out var hs)) continue;
+                if (RunLevel("event:onHoverIn", hs.ToArray(), h => h(inP))) break;
+            }
+        }
+    }
+
+    public void FireHoverOut() => FireHoverIn(-1);
 
     private EventPayload DefaultPayload(int eventIndex)
     {
@@ -469,6 +574,15 @@ public sealed class Engine
 
     public void StopPropagation(string eventRef, bool stopImmediate)
     {
+        // Select/hover dispatch in progress (spec L4504-L4547): any
+        // stopImmediate value stops bubbling to ancestor levels;
+        // stopImmediate=true also skips this event's remaining handlers.
+        if (_dispatchRef != null && eventRef == _dispatchRef)
+        {
+            _dispatchStop = true;
+            _dispatchStopImmediate |= stopImmediate;
+            return;
+        }
         if (stopImmediate && !string.IsNullOrEmpty(eventRef))
         {
             _stoppedEvents.Add(eventRef);

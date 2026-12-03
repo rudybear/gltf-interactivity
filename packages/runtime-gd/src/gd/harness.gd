@@ -38,6 +38,7 @@
 #   {"cmd":"variable_count"}
 #   {"cmd":"sent_events"}
 #   {"cmd":"event_defaults"}
+#   {"cmd":"fire_select", "node":<int>}   -- vitest select-bubbling checks only
 #   {"cmd":"eval_m", "fn":<str>, "args":[...]}   -- vitest math-parity spot checks only
 #   {"cmd":"ping"}
 #
@@ -120,6 +121,9 @@ func _handle_line(line: String) -> Dictionary:
 			return _cmd_sent_events(req)
 		"event_defaults":
 			return _cmd_event_defaults(req)
+		"fire_select":
+			_engine.fire_select(int(req["node"]), [0.0, 0.0, 0.0])
+			return {"ok": true}
 		"eval_m":
 			return _cmd_eval_m(req)
 		"ping":

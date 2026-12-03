@@ -71,9 +71,11 @@ describe("m.* NaN propagation through component-wise F ops", () => {
   it("add propagates NaN", () => {
     expect(Number.isNaN(m.add(Number.NaN, 1) as number)).toBe(true);
   });
-  it("isNaN detects any-component NaN in a vector", () => {
-    expect(m.isNaN([1, Number.NaN, 3])).toBe(true);
-    expect(m.isNaN([1, 2, 3])).toBe(false);
+  it("isNaN/isInf are scalar-float only (spec L923-L952)", () => {
+    expect(m.isNaN(Number.NaN)).toBe(true);
+    expect(m.isNaN(1)).toBe(false);
+    expect(m.isInf(-Infinity)).toBe(true);
+    expect(m.isInf(1)).toBe(false);
   });
 });
 
@@ -115,5 +117,50 @@ describe("type conversions", () => {
     expect(m.floatToBool(Number.NaN)).toBe(false);
     expect(m.floatToBool(2.5)).toBe(true);
     expect(m.floatToBool(-2.5)).toBe(true);
+  });
+});
+
+describe("spec-exact math ops (L803, L1485-L1547, L1652-L1748, L1884)", () => {
+  it("mix is component-wise with c of the same type (spec L803)", () => {
+    expect(m.mix([0, 10], [10, 20], [0.5, 0])).toEqual([5, 10]);
+    expect(m.mix(0, 10, 0.25)).toBe(2.5);
+    expect(Number.isNaN(m.mix([0, 1], [1, 2], [Number.NaN, 0])[0])).toBe(true);
+  });
+  it("length/normalize/dot accept scalar float", () => {
+    expect(m.length(-3)).toBe(3);
+    expect(m.dot(2, 3)).toBe(6);
+    expect(m.normalize(-4)).toEqual({ value: -1, isValid: true });
+    expect(m.normalize(0)).toEqual({ value: 0, isValid: false });
+    expect(m.normalize([Infinity, 1]).isValid).toBe(false);
+    expect(m.normalize([Number.NaN, 1]).isValid).toBe(false);
+  });
+  it("transform: a = vector, b = same-dimension matrix, no implicit w", () => {
+    // column-major 2x2 rotation by 90 degrees: columns (0,1) and (-1,0)
+    expect(m.transform([1, 0], [0, 1, -1, 0])).toEqual([0, 1]);
+    const id3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    expect(m.transform([1, 2, 3], id3)).toEqual([1, 2, 3]);
+    const trans4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 6, 7, 1];
+    expect(m.transform([1, 1, 1, 0], trans4)).toEqual([1, 1, 1, 0]);
+    expect(m.transform([1, 1, 1, 1], trans4)).toEqual([6, 7, 8, 1]);
+  });
+  it("matDecompose returns translation/rotation/scale only", () => {
+    const out = m.matDecompose([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 2, 3, 1]);
+    expect(Object.keys(out).sort()).toEqual(["rotation", "scale", "translation"]);
+    expect(out.translation).toEqual([1, 2, 3]);
+  });
+  it("slerp float3: antiparallel yields a unit-length perpendicular sweep, near-parallel lerps", () => {
+    const mid = m.slerp([1, 0, 0], [-1, 0, 0], 0.5);
+    expect(Math.hypot(...mid)).toBeCloseTo(1);
+    expect(mid[0]).toBeCloseTo(0);
+    expect(m.slerp([1, 0, 0], [1, 0, 0], 0.5)).toEqual([1, 0, 0]);
+    expect(m.slerp([0, 0, 0], [2, 0, 0], 0.5)).toEqual([1, 0, 0]);
+    const q = m.slerp([1, 0, 0], [0, 1, 0], 0.5);
+    expect(q[0]).toBeCloseTo(Math.SQRT1_2);
+    expect(q[1]).toBeCloseTo(Math.SQRT1_2);
+  });
+  it("slerp float2 uses the signed angle (spec L1688-L1717)", () => {
+    const q = m.slerp([1, 0], [0, -1], 0.5);
+    expect(q[0]).toBeCloseTo(Math.SQRT1_2);
+    expect(q[1]).toBeCloseTo(-Math.SQRT1_2);
   });
 });

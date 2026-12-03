@@ -47,7 +47,7 @@ import {
   quatSlerp as kernelQuatSlerp,
   quatToAxisAngle,
   rotate2D as kernelRotate2D,
-  transformVec3,
+  transformVec,
   vectorSlerp
 } from "@gltfi/kernel";
 
@@ -140,18 +140,14 @@ export const m = {
     return scalarize(av.map((item, i) => Math.max(low[i] ?? low[0], Math.min(high[i] ?? high[0], item))));
   },
   clampInt: (a: number, b: number, c: number): number => i32(Math.max(b, Math.min(c, a))),
-  // `c` is declared as a fixed scalar "float" socket in the registry, but
-  // @gltfi/ir's overload resolution doesn't coerce a mismatched *fixed*
-  // socket's actual wired type (see math/mix's row: "c" never participates
-  // in generic unification, so a literal wired with a wider type — e.g. a
-  // float2 constant — still gets imported as that wider IRType and reaches
-  // here as an array). Mirrors interpreter.ts's math/mix exactly, which
-  // has the same tolerance: `valueToNumberArray(c)[0] ?? 0`.
+  // Spec L803: `c` has the same type as a and b; component-wise
+  // out[i] = (1 - c[i]) * a[i] + c[i] * b[i]. NaN in any component
+  // propagates to that output component (spec L470).
   mix: (a: F, b: F, c: F): F => {
     const av = arr(a);
     const bv = arr(b);
-    const t = arr(c)[0] ?? 0;
-    return scalarize(av.map((item, i) => item + ((bv[i] as number) - item) * t));
+    const cv = arr(c);
+    return scalarize(av.map((item, i) => (1 - cv[i]) * item + cv[i] * bv[i]));
   },
   smoothStep: (a: F, b: F, c: F): F => {
     const av = arr(a);
@@ -177,8 +173,9 @@ export const m = {
   ge: (a: number, b: number): boolean => a >= b,
 
   // --- special ---
-  isNaN: (a: F): boolean => arr(a).some((x) => Number.isNaN(x)),
-  isInf: (a: F): boolean => arr(a).some((x) => x === Infinity || x === -Infinity),
+  // Spec L923-L952: scalar float only.
+  isNaN: (a: number): boolean => Number.isNaN(a),
+  isInf: (a: number): boolean => a === Infinity || a === -Infinity,
   select: <T>(condition: boolean, a: T, b: T): T => (condition ? a : b),
   // math/switch's intrinsic lowering (see docs/design/ir-and-transpiler.md):
   // `cases` and `values` are parallel arrays (sorted case-number order, as
@@ -242,22 +239,24 @@ export const m = {
   },
 
   // --- vector ---
-  length: (a: number[]): number => Math.hypot(...a),
-  normalize: (a: number[]): { value: number[]; isValid: boolean } => {
-    if (!a.every(Number.isFinite)) {
-      return { value: a.map(() => 0), isValid: false };
+  // Spec L1485-L1520 / L1526-L1547: floatN includes scalar float.
+  length: (a: F): number => Math.hypot(...arr(a)),
+  normalize: (a: F): { value: F; isValid: boolean } => {
+    const v = arr(a);
+    const len = Math.hypot(...v);
+    // Spec L1540: zero, NaN or +inf length => isValid false, value all +0.
+    if (!(len > 0) || len === Infinity) {
+      return { value: scalarize(v.map(() => 0)), isValid: false };
     }
-    const len = Math.hypot(...a);
-    if (!len) {
-      return { value: a.map(() => 0), isValid: false };
-    }
-    return { value: a.map((x) => x / len), isValid: true };
+    return { value: scalarize(v.map((x) => x / len)), isValid: true };
   },
-  dot: (a: number[], b: number[]): number => {
-    const n = Math.min(a.length, b.length);
+  dot: (a: F, b: F): number => {
+    const av = arr(a);
+    const bv = arr(b);
+    const n = Math.min(av.length, bv.length);
     let sum = 0;
     for (let i = 0; i < n; i += 1) {
-      sum += a[i] * b[i];
+      sum += av[i] * bv[i];
     }
     return sum;
   },
@@ -280,12 +279,8 @@ export const m = {
       (a[2] ?? 0) + 2 * (qx * cy - qy * cx)
     ];
   },
-  transform: (a: number[], b: number[]): number[] => {
-    const matrix = a.length === 16 ? a : b;
-    const vector = a.length === 16 ? b : a;
-    const transformed = transformVec3(matrix, vector);
-    return vector.length === 4 ? transformed : transformed.slice(0, 3);
-  },
+  // Spec L1652-L1683: a = vector, b = matrix of matching dimension (2/3/4).
+  transform: (a: number[], b: number[]): number[] => transformVec(a, b),
   slerp: (a: number[], b: number[], t: number): number[] => vectorSlerp(a, b, t),
 
   // --- matrix ---
@@ -306,7 +301,7 @@ export const m = {
       (mtx) => mat4Mul(mtx, b)
     ),
   matCompose: (translation: number[], rotation: number[], scale: number[]): number[] => mat4Compose(translation, rotation, scale),
-  matDecompose: (a: number[]): { translation: number[]; rotation: number[]; scale: number[]; isValid: boolean } => mat4Decompose(a),
+  matDecompose: (a: number[]): { translation: number[]; rotation: number[]; scale: number[] } => mat4Decompose(a), // spec L1884: no isValid
 
   // --- quaternion ---
   quatConjugate: (a: number[]): number[] => [-a[0], -a[1], -a[2], a[3]],

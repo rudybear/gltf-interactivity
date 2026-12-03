@@ -52,7 +52,6 @@ export type SentEvent = { eventIndex: number; externalId?: string; payload: Even
 // comment below for the ancestor-chain bubbling semantics these drive.
 export type SelectParams = {
   selectedNode: string;
-  selectedNodeIndex: number;
   controllerIndex: number;
   selectionPoint: [number, number, number];
   selectionRayOrigin: [number, number, number];
@@ -482,6 +481,32 @@ export function createEngine(setup: (rt: EngineBuilder) => void): EngineFactory 
     // EngineBuilder.stopPropagation's doc comment and interpreter.ts's
     // event/send / event/stopPropagation cases (runtime.stoppedEvents).
     const stoppedEvents = new Set<string>();
+    // Refs whose bubbling to ancestor chain levels was cancelled by an executed
+    // stopPropagation (spec L4504-L4547); used by fireSelect/fireHover*.
+    const propagationStopped = new Set<string>();
+    // Runs `visit` for each chain level (deepest first). `run` invokes one handler
+    // and reports whether it called stopPropagation(stopImmediate=true); after a
+    // level in which any handler called stopPropagation, ancestors are skipped.
+    const bubble = (
+      ref: string,
+      chain: number[],
+      visit: (target: number, run: (call: () => void) => "ok" | "stop-immediate") => void
+    ): void => {
+      propagationStopped.delete(ref);
+      stoppedEvents.delete(ref);
+      const run = (call: () => void): "ok" | "stop-immediate" => {
+        call();
+        return stoppedEvents.has(ref) ? "stop-immediate" : "ok";
+      };
+      for (const target of chain) {
+        visit(target, run);
+        if (propagationStopped.has(ref) || stoppedEvents.has(ref)) {
+          break;
+        }
+      }
+      propagationStopped.delete(ref);
+      stoppedEvents.delete(ref);
+    };
     // Delay-id -> owning slot, so the standalone flow/cancelDelay op (given
     // an arbitrary ref) can find and clean up whichever slot minted it —
     // mirrors interpreter.ts's runtime.delayOwners.
@@ -689,6 +714,11 @@ export function createEngine(setup: (rt: EngineBuilder) => void): EngineFactory 
         // quiet.
       },
       stopPropagation(eventRef, stopImmediate) {
+        // Spec L4504-L4547: either mode cancels bubbling to ancestor levels;
+        // stopImmediate also cancels the remaining not-yet-run handlers.
+        if (eventRef && !eventRef.startsWith("event:custom:")) {
+          propagationStopped.add(eventRef);
+        }
         if (stopImmediate && eventRef) {
           stoppedEvents.add(eventRef);
         }
@@ -1013,30 +1043,24 @@ export function createEngine(setup: (rt: EngineBuilder) => void): EngineFactory 
         }
         const params: SelectParams = {
           selectedNode: `/nodes/${nodeIndex}`,
-          selectedNodeIndex: nodeIndex,
           controllerIndex,
           selectionPoint: [...point],
           selectionRayOrigin: rayOrigin ? [...rayOrigin] : [Number.NaN, Number.NaN, Number.NaN]
         };
-        // Deepest-first bubbling with a symmetric stopPropagation
-        // short-circuit — see EngineInteractive.fireSelect's doc comment
-        // and host.ts's triggerNodeEvent (enhanced the same way for parity).
-        for (const target of ancestorChain(nodeIndex)) {
-          const handlers = selectHandlers.get(target);
-          if (!handlers || handlers.length === 0) {
-            continue;
-          }
-          let stopped = false;
-          for (const handler of handlers) {
-            handler.fn(params);
+        // Deepest-first bubbling. A handler's stopPropagation (event ref
+        // "event:onSelect") ends bubbling at its level; the compile-time
+        // `stopPropagation` flag of rt.onSelect is source-language sugar for it.
+        const ref = "event:onSelect";
+        bubble(ref, ancestorChain(nodeIndex), (target, run) => {
+          for (const handler of selectHandlers.get(target) ?? []) {
+            if (run(() => handler.fn(params)) === "stop-immediate") {
+              return;
+            }
             if (handler.stopPropagation) {
-              stopped = true;
+              propagationStopped.add(ref);
             }
           }
-          if (stopped) {
-            break;
-          }
-        }
+        });
       },
       fireHoverIn(nodeIndex, point, controllerIndex = 0) {
         const previous = hoverIndex;
@@ -1048,25 +1072,29 @@ export function createEngine(setup: (rt: EngineBuilder) => void): EngineFactory 
         const nextChain = new Set(ancestorChain(nodeIndex));
         if (previous >= 0) {
           const outParams: HoverParams = { hoveredNode: `/nodes/${previous}`, controllerIndex };
-          for (const target of ancestorChain(previous)) {
+          bubble("event:onHoverOut", ancestorChain(previous), (target, run) => {
             if (nextChain.has(target)) {
-              continue;
+              return;
             }
             for (const handler of hoverOutHandlers.get(target) ?? []) {
-              handler(outParams);
+              if (run(() => handler(outParams)) === "stop-immediate") {
+                return;
+              }
             }
-          }
+          });
         }
         if (nodeIndex >= 0) {
           const inParams: HoverParams = { hoveredNode: `/nodes/${nodeIndex}`, controllerIndex };
-          for (const target of ancestorChain(nodeIndex)) {
+          bubble("event:onHoverIn", ancestorChain(nodeIndex), (target, run) => {
             if (prevChain.has(target)) {
-              continue;
+              return;
             }
             for (const handler of hoverInHandlers.get(target) ?? []) {
-              handler(inParams);
+              if (run(() => handler(inParams)) === "stop-immediate") {
+                return;
+              }
             }
-          }
+          });
         }
         void point; // reserved for a future hoverPoint pointer bridge; unused by onHoverIn/Out's current output sockets.
       },

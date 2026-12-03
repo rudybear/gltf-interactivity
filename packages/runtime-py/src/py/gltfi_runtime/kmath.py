@@ -33,43 +33,40 @@ def quat_mul(a: list, b: list) -> list:
 
 
 def vector_slerp(a: list, b: list, t: float) -> list:
-    n = max(len(a), len(b))
+    """Spec math/slerp (KHR_interactivity Specification.adoc L1684-L1748): float2 / float3 only."""
+    n = len(a)
     la = hypot(*a)
     lb = hypot(*b)
-    if not la or not lb:
-        out = []
-        for i in range(n):
-            ai = a[i] if i < len(a) else 0
-            bi = b[i] if i < len(b) else 0
-            out.append(ai + (bi - ai) * t)
-        return out
+    # L1696-L1698 / L1728-L1730: near-zero length -> (1 - c) * a + c * b.
+    if la < 1e-6 or lb < 1e-6:  # same EPS as kernel vectorSlerp
+        return [(1 - t) * a[i] + t * b[i] for i in range(n)]
     na = [x / la for x in a]
     nb = [x / lb for x in b]
-    mag = la + (lb - la) * t
-    d = 0.0
-    for i in range(len(na)):
-        d += na[i] * (nb[i] if i < len(nb) else 0)
-    d = fmax(-1, fmin(1, d))
-    if d > 1 - 1e-6:
-        lerped = []
-        for i in range(n):
-            nai = na[i] if i < len(na) else 0
-            nbi = nb[i] if i < len(nb) else 0
-            lerped.append(nai + (nbi - nai) * t)
-        length = hypot(*lerped)
-        if length == 0:
-            length = 1
-        return [(x / length) * mag for x in lerped]
-    omega = safe_acos(d)
-    sin_omega = math.sin(omega)
-    ka = math.sin(omega * (1 - t)) / sin_omega
-    kb = math.sin(omega * t) / sin_omega
-    out = []
-    for i in range(n):
-        nai = na[i] if i < len(na) else 0
-        nbi = nb[i] if i < len(nb) else 0
-        out.append((nai * ka + nbi * kb) * mag)
-    return out
+    mag = (1 - t) * la + t * lb  # L1703 / L1744 (L)
+    if n == 2:
+        d = fmax(-1, fmin(1, na[0] * nb[0] + na[1] * nb[1]))
+        theta = safe_acos(d)  # L1701
+        if na[0] * nb[1] - na[1] * nb[0] < 0:  # L1702
+            theta = -theta
+        c = math.cos(t * theta)
+        s = math.sin(t * theta)
+        return [(na[0] * c - na[1] * s) * mag, (na[0] * s + na[1] * c) * mag]  # L1707-L1708
+    d = na[0] * nb[0] + na[1] * nb[1] + na[2] * nb[2]  # L1733
+    if d > 1 - 1e-6:  # L1735-L1737
+        return [(1 - t) * a[i] + t * b[i] for i in range(n)]
+    if d < -1 + 1e-6:  # L1738-L1739: any unit vector perpendicular to a-hat
+        ax, ay, az = abs(na[0]), abs(na[1]), abs(na[2])  # least-aligned axis, as kernel
+        axis = [1.0, 0.0, 0.0] if ax <= ay and ax <= az else ([0.0, 1.0, 0.0] if ay <= az else [0.0, 0.0, 1.0])
+        r = normalize_vec3(cross_vec3(na, axis))
+    else:  # L1740-L1741
+        r = normalize_vec3(cross_vec3(na, nb))
+    angle = t * safe_acos(fmax(-1, fmin(1, d)))  # L1742
+    q = quat_from_axis_angle(r, angle)
+    # L1744: rotate a-hat by Q, scale by L. v' = v + 2*qw*(q x v) + 2*(q x (q x v))
+    qv = q[:3]
+    c1 = cross_vec3(qv, na)
+    c2 = cross_vec3(qv, c1)
+    return [(na[i] + 2 * q[3] * c1[i] + 2 * c2[i]) * mag for i in range(3)]
 
 
 def quat_slerp(a: list, b: list, t: float) -> list:
@@ -288,7 +285,7 @@ def mat4_decompose(mat: list) -> dict:
         return x == x and not math.isinf(x)
 
     if not finite(sx) or not finite(sy) or not finite(sz) or sx == 0 or sy == 0 or sz == 0:
-        return {"translation": translation_out, "rotation": [0, 0, 0, 1], "scale": [sx, sy, sz], "isValid": False}
+        return {"translation": translation_out, "rotation": [0, 0, 0, 1], "scale": [sx, sy, sz]}
     b00 = mat[0] / sx
     b10 = mat[1] / sx
     b20 = mat[2] / sx
@@ -316,20 +313,14 @@ def mat4_decompose(mat: list) -> dict:
     else:
         s = safe_sqrt(1 + b22 - b00 - b11) * 2
         rotation = [(b02 + b20) / s, (b12 + b21) / s, 0.25 * s, (b10 - b01) / s]
-    return {"translation": translation_out, "rotation": quat_normalize(rotation), "scale": scale, "isValid": True}
+    return {"translation": translation_out, "rotation": quat_normalize(rotation), "scale": scale}
 
 
-def transform_vec3(mat: list, vec: list) -> list:
-    x = vec[0]
-    y = vec[1]
-    z = vec[2]
-    w = vec[3] if len(vec) > 3 else 1
-    return [
-        mat[0] * x + mat[4] * y + mat[8] * z + mat[12] * w,
-        mat[1] * x + mat[5] * y + mat[9] * z + mat[13] * w,
-        mat[2] * x + mat[6] * y + mat[10] * z + mat[14] * w,
-        mat[3] * x + mat[7] * y + mat[11] * z + mat[15] * w,
-    ]
+def transform_vec(vec: list, mat: list) -> list:
+    """Spec math/transform (L1652-L1683): vec (float2/3/4) times dimension-matched column-major
+    matrix: out[row] = sum_col mat[col * n + row] * vec[col]. No implicit w."""
+    n = len(vec)
+    return [sum(mat[col * n + row] * vec[col] for col in range(n)) for row in range(n)]
 
 
 def quat_from_axis_angle(axis: list, angle: float) -> list:

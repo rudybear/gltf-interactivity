@@ -176,6 +176,36 @@ describe.runIf(HAS_GODOT)("m.gd numeric-semantics parity (via harness.gd's eval_
     expect(await evalM("max_", [1, NaN])).toBeNaN();
   });
 
+  it("math/transform is (vector, matrix) column-major, dimension-matched (spec L1652-L1683)", async () => {
+    expect(await evalM("transform", [[1, 2], [1, 2, 3, 4]])).toEqual([7, 10]);
+    expect(await evalM("transform", [[1, 2, 3], [1, 0, 0, 0, 2, 0, 0, 0, 3]])).toEqual([1, 4, 9]);
+    const m4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 6, 7, 1];
+    expect(await evalM("transform", [[1, 1, 1, 0], m4])).toEqual([1, 1, 1, 0]);
+    expect(await evalM("transform", [[1, 1, 1, 1], m4])).toEqual([6, 7, 8, 1]);
+  });
+
+  it("math/mix is component-wise with a same-typed c (spec L803) and NaN propagates", async () => {
+    expect(await evalM("mix", [[0, 10], [10, 20], [0.5, 0.0]])).toEqual([5, 10]);
+    expect(await evalM("mix", [0, 10, 0.25])).toBe(2.5);
+    expect(await evalM("mix", [NaN, 1, 0.5])).toBeNaN();
+  });
+
+  it("math/length, normalize, dot accept scalar float (spec L1485-L1570)", async () => {
+    expect(await evalM("length", [-3])).toBe(3);
+    expect(await evalM("dot", [-3, 2])).toBe(-6);
+    expect(await evalM("length", [[3, 4]])).toBe(5);
+  });
+
+  it("math/slerp float2/float3 follows spec L1684-L1748", async () => {
+    const r2 = (await evalM("slerp", [[1, 0], [0, 1], 0.5])) as unknown as number[];
+    expect(r2[0]).toBeCloseTo(Math.SQRT1_2, 9);
+    expect(r2[1]).toBeCloseTo(Math.SQRT1_2, 9);
+    const r3 = (await evalM("slerp", [[2, 0, 0], [0, 4, 0], 0.5])) as unknown as number[];
+    expect(r3[0]).toBeCloseTo(3 * Math.SQRT1_2, 9);
+    expect(r3[1]).toBeCloseTo(3 * Math.SQRT1_2, 9);
+    expect(r3[2]).toBeCloseTo(0, 9);
+  });
+
   it("round_ is round-half-away-from-zero (matches math.ts's sign(x)*round(abs(x)) trick, NOT plain JS Math.round's round-half-toward+Infinity)", async () => {
     expect(await evalM("round_", [2.5])).toBe(3);
     expect(await evalM("round_", [-2.5])).toBe(-3);
@@ -261,5 +291,54 @@ describe.runIf(HAS_GODOT)("engine.gd end-to-end smoke test", () => {
     const t1 = await harness.request({ cmd: "get_var", i: 2 });
     const t2 = await harness.request({ cmd: "get_var", i: 3 });
     expect([(t0.data as unknown[])[0], (t1.data as unknown[])[0], (t2.data as unknown[])[0]]).toEqual([1, 2, 3]);
+  });
+});
+
+describe.runIf(HAS_GODOT)("select bubbling + event/stopPropagation (spec L4504-L4547)", () => {
+  // Nodes: 0 -> 1 -> 2 (2 deepest). Handlers append a digit to v0 (v0 = v0*10 + k).
+  const source = (h1Stop: string): string =>
+    [
+      "extends RefCounted",
+      "var m",
+      "var rt",
+      "var V",
+      "var E",
+      "func build(_rt) -> void:",
+      "\trt = _rt",
+      "\tV = rt.vars([[\"v0\", rt.float_var(0.0)]])",
+      "\tE = rt.events([])",
+      "\trt.on_select(2, false, __h1)",
+      "\trt.on_select(2, false, __h2)",
+      "\trt.on_select(1, false, __h3)",
+      "\trt.on_select(0, false, __h4)",
+      "func __h1(_p) -> void:",
+      "\tV.v0 = V.v0 * 10 + 1",
+      ...(h1Stop ? ["\t" + h1Stop] : []),
+      "func __h2(_p) -> void:",
+      "\tV.v0 = V.v0 * 10 + 2",
+      "func __h3(_p) -> void:",
+      "\tV.v0 = V.v0 * 10 + 3",
+      "func __h4(_p) -> void:",
+      "\tV.v0 = V.v0 * 10 + 4",
+      ""
+    ].join("\n");
+  const gltf = { nodes: [{ children: [1] }, { children: [2] }, {}] };
+
+  async function run(h1Stop: string): Promise<number> {
+    await harness.request({ cmd: "load", source: source(h1Stop), gltf, bin_b64: null });
+    await harness.request({ cmd: "start" });
+    await harness.request({ cmd: "fire_select", node: 2 });
+    const resp = await harness.request({ cmd: "get_var", i: 0 });
+    return decNum((resp.data as unknown[])[0]);
+  }
+
+  it("without stopPropagation every ancestor level runs deepest-first", async () => {
+    expect(await run("")).toBe(1234);
+  });
+  it("stopImmediate=false stops ancestor levels but finishes this level's handlers", async () => {
+    expect(await run('rt.stop_propagation("event:onSelect", false)')).toBe(12);
+  });
+  it("stopImmediate=true also skips this level's remaining handlers", async () => {
+    expect(await run('rt.stop_propagation("event:onSelect", true)')).toBe(1);
   });
 });

@@ -31,53 +31,51 @@ function kmath_quatMul(a, b)
   }
 end
 
+-- Spec math/slerp (KHR_interactivity Specification.adoc L1684-L1748): float2 / float3 only.
 function kmath_vectorSlerp(a, b, t)
-  local n = math.max(#a, #b)
-  local la = 0
-  for i = 1, #a do la = la + a[i] * a[i] end
-  la = math.sqrt(la)
-  local lb = 0
-  for i = 1, #b do lb = lb + b[i] * b[i] end
-  lb = math.sqrt(lb)
-  if la == 0 or lb == 0 then
+  local n = #a
+  local la = kmath_hypot(table.unpack(a))
+  local lb = kmath_hypot(table.unpack(b))
+  -- L1696-L1698 / L1728-L1730: near-zero length -> (1 - c) * a + c * b.
+  if la < 1e-6 or lb < 1e-6 then -- same EPS as kernel vectorSlerp
     local out = {}
-    for i = 1, n do
-      local ai = a[i] or 0
-      local bi = b[i] or 0
-      out[i] = ai + (bi - ai) * t
-    end
+    for i = 1, n do out[i] = (1 - t) * a[i] + t * b[i] end
     return out
   end
   local na, nb = {}, {}
-  for i = 1, #a do na[i] = a[i] / la end
-  for i = 1, #b do nb[i] = b[i] / lb end
-  local mag = la + (lb - la) * t
-  local d = 0
-  for i = 1, #na do d = d + na[i] * (nb[i] or 0) end
-  d = math.min(1, math.max(-1, d))
-  if d > 1 - 1e-6 then
-    local lerped = {}
-    for i = 1, n do
-      local nai = na[i] or 0
-      local nbi = nb[i] or 0
-      lerped[i] = nai + (nbi - nai) * t
-    end
-    local len = 0
-    for i = 1, #lerped do len = len + lerped[i] * lerped[i] end
-    len = math.sqrt(len)
-    if len == 0 then len = 1 end
+  for i = 1, n do na[i] = a[i] / la; nb[i] = b[i] / lb end
+  local mag = (1 - t) * la + t * lb -- L1703 / L1744 (L)
+  if n == 2 then
+    local d = math.max(-1, math.min(1, na[1] * nb[1] + na[2] * nb[2]))
+    local theta = math.acos(d) -- L1701
+    if na[1] * nb[2] - na[2] * nb[1] < 0 then theta = -theta end -- L1702
+    local c = math.cos(t * theta)
+    local s = math.sin(t * theta)
+    return { (na[1] * c - na[2] * s) * mag, (na[1] * s + na[2] * c) * mag } -- L1707-L1708
+  end
+  local d = na[1] * nb[1] + na[2] * nb[2] + na[3] * nb[3] -- L1733
+  if d > 1 - 1e-6 then -- L1735-L1737
     local out = {}
-    for i = 1, #lerped do out[i] = (lerped[i] / len) * mag end
+    for i = 1, n do out[i] = (1 - t) * a[i] + t * b[i] end
     return out
   end
-  local omega = math.acos(d)
-  local sinOmega = math.sin(omega)
-  local ka = math.sin(omega * (1 - t)) / sinOmega
-  local kb = math.sin(omega * t) / sinOmega
-  local out = {}
-  for i = 1, n do
-    out[i] = ((na[i] or 0) * ka + (nb[i] or 0) * kb) * mag
+  local r
+  if d < -1 + 1e-6 then -- L1738-L1739: any unit vector perpendicular to a-hat
+    local axis
+    local ax, ay, az = math.abs(na[1]), math.abs(na[2]), math.abs(na[3]) -- least-aligned axis, as kernel
+    if ax <= ay and ax <= az then axis = { 1, 0, 0 } elseif ay <= az then axis = { 0, 1, 0 } else axis = { 0, 0, 1 } end
+    r = kmath_normalizeVec3(kmath_crossVec3(na, axis))
+  else -- L1740-L1741
+    r = kmath_normalizeVec3(kmath_crossVec3(na, nb))
   end
+  local angle = t * math.acos(math.max(-1, math.min(1, d))) -- L1742
+  local q = kmath_quatFromAxisAngle(r, angle)
+  -- L1744: rotate a-hat by Q, scale by L. v' = v + 2*qw*(q x v) + 2*(q x (q x v))
+  local qv = { q[1], q[2], q[3] }
+  local c1 = kmath_crossVec3(qv, na)
+  local c2 = kmath_crossVec3(qv, c1)
+  local out = {}
+  for i = 1, 3 do out[i] = (na[i] + 2 * q[4] * c1[i] + 2 * c2[i]) * mag end
   return out
 end
 
@@ -310,7 +308,7 @@ function kmath_mat4Decompose(mat)
   local sz = kmath_hypot(mat[9], mat[10], mat[11])
   local function finite(x) return x == x and x ~= math.huge and x ~= -math.huge end
   if not finite(sx) or not finite(sy) or not finite(sz) or sx == 0 or sy == 0 or sz == 0 then
-    return { translation = translationOut, rotation = { 0, 0, 0, 1 }, scale = { sx, sy, sz } }, false
+    return { translation = translationOut, rotation = { 0, 0, 0, 1 }, scale = { sx, sy, sz } }
   end
   local b00 = mat[1] / sx
   local b10 = mat[2] / sx
@@ -342,20 +340,22 @@ function kmath_mat4Decompose(mat)
     local s = math.sqrt(1 + b22 - b00 - b11) * 2
     rotation = { (b02 + b20) / s, (b12 + b21) / s, 0.25 * s, (b10 - b01) / s }
   end
-  return { translation = translationOut, rotation = kmath_quatNormalize(rotation), scale = scale }, true
+  return { translation = translationOut, rotation = kmath_quatNormalize(rotation), scale = scale }
 end
 
-function kmath_transformVec3(mat, vec)
-  local x = vec[1]
-  local y = vec[2]
-  local z = vec[3]
-  local w = (#vec > 3) and vec[4] or 1
-  return {
-    mat[1] * x + mat[5] * y + mat[9] * z + mat[13] * w,
-    mat[2] * x + mat[6] * y + mat[10] * z + mat[14] * w,
-    mat[3] * x + mat[7] * y + mat[11] * z + mat[15] * w,
-    mat[4] * x + mat[8] * y + mat[12] * z + mat[16] * w
-  }
+-- Spec math/transform (L1652-L1683): vec (float2/3/4) times dimension-matched
+-- column-major matrix: out[row] = sum_col mat[(col-1)*n + row] * vec[col]. No implicit w.
+function kmath_transformVec(vec, mat)
+  local n = #vec
+  local out = {}
+  for row = 1, n do
+    local sum = 0
+    for col = 1, n do
+      sum = sum + mat[(col - 1) * n + row] * vec[col]
+    end
+    out[row] = sum
+  end
+  return out
 end
 
 function kmath_quatFromAxisAngle(axis, angle)

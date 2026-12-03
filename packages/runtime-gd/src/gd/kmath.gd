@@ -46,52 +46,72 @@ static func quatMul(a: Array, b: Array) -> Array:
 	]
 
 
+# math/slerp for float2 and float3 only (spec L1684-L1748); mirrors kernel
+# vectorSlerp (packages/kernel/src/math.ts) line for line.
 static func vectorSlerp(a: Array, b: Array, t: float) -> Array:
-	var n: int = maxi(a.size(), b.size())
+	var eps := 1e-6  # implementation-defined "close to" threshold
 	var la: float = hypotN(a)
 	var lb: float = hypotN(b)
-	if la == 0.0 or lb == 0.0:
-		var out0 := []
-		for i in range(n):
-			var ai = a[i] if i < a.size() else 0.0
-			var bi = b[i] if i < b.size() else 0.0
-			out0.append(ai + (bi - ai) * t)
-		return out0
+	# Step 2 (spec L1696, L1727): zero-length fallback to plain lerp.
+	if la < eps or lb < eps:
+		return _vlerp(a, b, t)
 	var na := []
 	for x in a:
 		na.append(x / la)
 	var nb := []
 	for x in b:
 		nb.append(x / lb)
-	var mag: float = la + (lb - la) * t
-	var d := 0.0
-	for i in range(na.size()):
-		var nbi = nb[i] if i < nb.size() else 0.0
-		d += na[i] * nbi
-	d = maxf(-1.0, minf(1.0, d))
-	if d > 1.0 - 1e-6:
-		var lerped := []
-		for i in range(n):
-			var nai = na[i] if i < na.size() else 0.0
-			var nbi2 = nb[i] if i < nb.size() else 0.0
-			lerped.append(nai + (nbi2 - nai) * t)
-		var length_: float = hypotN(lerped)
-		if length_ == 0.0:
-			length_ = 1.0
-		var out1 := []
-		for x in lerped:
-			out1.append((x / length_) * mag)
-		return out1
-	var omega: float = Numeric.safeAcos(d)
-	var sin_omega := sin(omega)
-	var ka := sin(omega * (1.0 - t)) / sin_omega
-	var kb := sin(omega * t) / sin_omega
-	var out2 := []
-	for i in range(n):
-		var nai2 = na[i] if i < na.size() else 0.0
-		var nbi3 = nb[i] if i < nb.size() else 0.0
-		out2.append((nai2 * ka + nbi3 * kb) * mag)
-	return out2
+	var big_l: float = (1.0 - t) * la + t * lb
+	if a.size() == 2:
+		# float2 algorithm (spec L1688-L1717): signed angle, 2D rotation of a-hat.
+		var theta: float = acos(na[0] * nb[0] + na[1] * nb[1])
+		if na[0] * nb[1] - na[1] * nb[0] < 0.0:
+			theta = -theta
+		var c2 := cos(t * theta)
+		var s2 := sin(t * theta)
+		return [(na[0] * c2 - na[1] * s2) * big_l, (na[0] * s2 + na[1] * c2) * big_l]
+	# float3 algorithm (spec L1719-L1748).
+	var d: float = na[0] * nb[0] + na[1] * nb[1] + na[2] * nb[2]
+	if d > 1.0 - eps:
+		return _vlerp(a, b, t)  # step 5
+	var r: Array
+	if d < -1.0 + eps:
+		# step 6: any unit vector perpendicular to a-hat (cross with the least-aligned axis).
+		var ax := absf(na[0])
+		var ay := absf(na[1])
+		var az := absf(na[2])
+		var axis: Array = [1.0, 0.0, 0.0] if (ax <= ay and ax <= az) else ([0.0, 1.0, 0.0] if ay <= az else [0.0, 0.0, 1.0])
+		r = [
+			na[1] * axis[2] - na[2] * axis[1],
+			na[2] * axis[0] - na[0] * axis[2],
+			na[0] * axis[1] - na[1] * axis[0],
+		]
+	else:
+		r = [
+			na[1] * nb[2] - na[2] * nb[1],
+			na[2] * nb[0] - na[0] * nb[2],
+			na[0] * nb[1] - na[1] * nb[0],
+		]
+	var rl: float = hypotN(r)
+	for i in range(3):
+		r[i] = r[i] / rl
+	# steps 8-10: rotate a-hat about r by c*acos(d) (Rodrigues), scale by L.
+	var angle: float = t * acos(maxf(-1.0, minf(1.0, d)))
+	var cs := cos(angle)
+	var sn := sin(angle)
+	var rxa := [r[1] * na[2] - r[2] * na[1], r[2] * na[0] - r[0] * na[2], r[0] * na[1] - r[1] * na[0]]
+	var rda: float = r[0] * na[0] + r[1] * na[1] + r[2] * na[2]
+	var res := []
+	for i in range(3):
+		res.append((na[i] * cs + rxa[i] * sn + r[i] * rda * (1.0 - cs)) * big_l)
+	return res
+
+
+static func _vlerp(a: Array, b: Array, t: float) -> Array:
+	var out := []
+	for i in range(a.size()):
+		out.append((1.0 - t) * a[i] + t * (b[i] if i < b.size() else 0.0))
+	return out
 
 
 static func quatSlerp(a: Array, b: Array, t: float) -> Array:
@@ -344,6 +364,7 @@ static func _finite(x: float) -> bool:
 	return not (is_nan(x) or is_inf(x))
 
 
+# Spec L1884: outputs translation, rotation, scale only (no isValid).
 static func mat4Decompose(mat: Array) -> Dictionary:
 	var translation_out := [mat[12], mat[13], mat[14]]
 	var sx: float = hypotN([mat[0], mat[1], mat[2]])
@@ -351,7 +372,7 @@ static func mat4Decompose(mat: Array) -> Dictionary:
 	var sz: float = hypotN([mat[8], mat[9], mat[10]])
 
 	if not _finite(sx) or not _finite(sy) or not _finite(sz) or sx == 0.0 or sy == 0.0 or sz == 0.0:
-		return {"translation": translation_out, "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [sx, sy, sz], "isValid": false}
+		return {"translation": translation_out, "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [sx, sy, sz]}
 	var b00 = mat[0] / sx
 	var b10 = mat[1] / sx
 	var b20 = mat[2] / sx
@@ -382,20 +403,20 @@ static func mat4Decompose(mat: Array) -> Dictionary:
 	else:
 		var s: float = sqrt(1.0 + b22 - b00 - b11) * 2.0
 		rotation = [(b02 + b20) / s, (b12 + b21) / s, 0.25 * s, (b10 - b01) / s]
-	return {"translation": translation_out, "rotation": quatNormalize(rotation), "scale": scale, "isValid": true}
+	return {"translation": translation_out, "rotation": quatNormalize(rotation), "scale": scale}
 
 
-static func transformVec3(mat: Array, vec: Array) -> Array:
-	var x = vec[0]
-	var y = vec[1]
-	var z = vec[2]
-	var w = vec[3] if vec.size() > 3 else 1.0
-	return [
-		mat[0] * x + mat[4] * y + mat[8] * z + mat[12] * w,
-		mat[1] * x + mat[5] * y + mat[9] * z + mat[13] * w,
-		mat[2] * x + mat[6] * y + mat[10] * z + mat[14] * w,
-		mat[3] * x + mat[7] * y + mat[11] * z + mat[15] * w,
-	]
+# math/transform (spec L1652-L1683): vec is float2/3/4, mat the matching
+# column-major float2x2/3x3/4x4; out[row] = sum_col mat[col*n+row]*vec[col].
+static func transformVec(vec: Array, mat: Array) -> Array:
+	var n: int = vec.size()
+	var out := []
+	for row in range(n):
+		var total := 0.0
+		for col in range(n):
+			total += mat[col * n + row] * vec[col]
+		out.append(total)
+	return out
 
 
 static func quatFromAxisAngle(axis: Array, angle: float) -> Array:

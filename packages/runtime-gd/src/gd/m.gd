@@ -336,14 +336,15 @@ static func clampInt(a: int, b: int, c: int) -> int:
 	return toInt32(maxi(b, mini(c, a)))
 
 
+# Spec L803: c has the same type as a and b; component-wise
+# out[i] = (1 - c[i]) * a[i] + c[i] * b[i]. NaN propagates (spec L470).
 static func mix(a, b, c):
 	var av: Array = _arr(a)
 	var bv: Array = _arr(b)
-	var tArr: Array = _arr(c)
-	var t = tArr[0] if tArr.size() > 0 else 0
+	var cv: Array = _arr(c)
 	var out := []
 	for i in range(av.size()):
-		out.append(av[i] + (bv[i] - av[i]) * t)
+		out.append((1.0 - cv[i]) * av[i] + cv[i] * bv[i])
 	return _scalarize(out)
 
 
@@ -390,18 +391,13 @@ static func ge(a: float, b: float) -> bool:
 
 
 # --- special ---
+# Spec L923-L952: isNaN/isInf take a scalar float only.
 static func isNaN(a) -> bool:
-	for x in _arr(a):
-		if is_nan(x):
-			return true
-	return false
+	return is_nan(a)
 
 
 static func isInf(a) -> bool:
-	for x in _arr(a):
-		if is_inf(x):
-			return true
-	return false
+	return is_inf(a)
 
 
 static func select(condition: bool, a, b):
@@ -595,34 +591,34 @@ static func popcnt(a: int) -> int:
 
 
 # --- vector ---
-static func length(a: Array) -> float:
-	return Kmath.hypotN(a)
+# Spec L1485-L1570: floatN includes scalar float (length = |x|,
+# normalize = x/|x| with isValid, dot = x*y); vectors keep array behavior.
+static func length(a) -> float:
+	return Kmath.hypotN(_arr(a))
 
 
-static func normalize(a: Array) -> Dictionary:
-	for x in a:
-		if is_nan(x) or is_inf(x):
-			var zeros := []
-			for i in range(a.size()):
-				zeros.append(0.0)
-			return {"value": zeros, "isValid": false}
-	var len_: float = Kmath.hypotN(a)
-	if len_ == 0.0:
-		var zeros2 := []
-		for i in range(a.size()):
-			zeros2.append(0.0)
-		return {"value": zeros2, "isValid": false}
+static func normalize(a) -> Dictionary:
+	var v: Array = _arr(a)
+	var len_: float = Kmath.hypotN(v)
+	# Spec L1526-L1547: zero, NaN or +inf length => isValid false, value all +0.
+	if not (len_ > 0.0) or is_inf(len_):
+		var zeros := []
+		for i in range(v.size()):
+			zeros.append(0.0)
+		return {"value": _scalarize(zeros), "isValid": false}
 	var out := []
-	for x in a:
+	for x in v:
 		out.append(x / len_)
-	return {"value": out, "isValid": true}
+	return {"value": _scalarize(out), "isValid": true}
 
 
-static func dot(a: Array, b: Array) -> float:
-	var n: int = mini(a.size(), b.size())
+static func dot(a, b) -> float:
+	var av: Array = _arr(a)
+	var bv: Array = _arr(b)
+	var n: int = mini(av.size(), bv.size())
 	var total := 0.0
 	for i in range(n):
-		total += a[i] * b[i]
+		total += av[i] * bv[i]
 	return total
 
 
@@ -652,11 +648,9 @@ static func rotate3D(a: Array, rotation: Array) -> Array:
 	]
 
 
+# Spec L1652-L1683: a = vector, b = matrix of matching dimension.
 static func transform(a: Array, b: Array) -> Array:
-	var matrix: Array = a if a.size() == 16 else b
-	var vector: Array = b if a.size() == 16 else a
-	var transformed: Array = Kmath.transformVec3(matrix, vector)
-	return transformed if vector.size() == 4 else [transformed[0], transformed[1], transformed[2]]
+	return Kmath.transformVec(a, b)
 
 
 static func slerp(a: Array, b: Array, t: float) -> Array:

@@ -85,7 +85,45 @@ describe("createEngine KHR_node_selectability bubbling", () => {
     expect(fired).toEqual([2, 1]);
   });
 
-  it("passes the hit node's selectedNode/selectedNodeIndex/selectionPoint/selectionRayOrigin to every bubbled handler", () => {
+  it("rt.stopPropagation (event/stopPropagation node semantics) stops bubbling to ancestors; without it all fire deepest-first", () => {
+    for (const immediate of [false, true]) {
+      const fired: number[] = [];
+      const factory = createEngine((rt) => {
+        rt.onSelect(0, false, () => fired.push(0));
+        rt.onSelect(1, false, () => {
+          fired.push(1);
+          rt.stopPropagation("event:onSelect", immediate);
+        });
+        rt.onSelect(2, false, () => fired.push(2));
+      });
+      factory({ gltf }).fireSelect(2, [1, 2, 3]);
+      expect(fired).toEqual([2, 1]);
+    }
+    const all: number[] = [];
+    createEngine((rt) => {
+      rt.onSelect(0, false, () => all.push(0));
+      rt.onSelect(1, false, () => all.push(1));
+      rt.onSelect(2, false, () => all.push(2));
+    })({ gltf }).fireSelect(2, [1, 2, 3]);
+    expect(all).toEqual([2, 1, 0]);
+  });
+
+  it("stopImmediate skips remaining handlers of the same level; plain stop does not", () => {
+    for (const [immediate, expected] of [[false, ["a", "b"]], [true, ["a"]]] as const) {
+      const fired: string[] = [];
+      const factory = createEngine((rt) => {
+        rt.onSelect(2, false, () => {
+          fired.push("a");
+          rt.stopPropagation("event:onSelect", immediate);
+        });
+        rt.onSelect(2, false, () => fired.push("b"));
+      });
+      factory({ gltf }).fireSelect(2, [0, 0, 0]);
+      expect(fired).toEqual(expected);
+    }
+  });
+
+  it("passes the hit node's selectedNode/selectionPoint/selectionRayOrigin to every bubbled handler", () => {
     const seen: unknown[] = [];
     const factory = createEngine((rt) => {
       rt.onSelect(0, false, (params) => seen.push(params));
@@ -94,8 +132,8 @@ describe("createEngine KHR_node_selectability bubbling", () => {
     const engine = factory({ gltf });
     engine.fireSelect(2, [1, 2, 3], [4, 5, 6], 7);
     expect(seen).toEqual([
-      { selectedNode: "/nodes/2", selectedNodeIndex: 2, controllerIndex: 7, selectionPoint: [1, 2, 3], selectionRayOrigin: [4, 5, 6] },
-      { selectedNode: "/nodes/2", selectedNodeIndex: 2, controllerIndex: 7, selectionPoint: [1, 2, 3], selectionRayOrigin: [4, 5, 6] }
+      { selectedNode: "/nodes/2", controllerIndex: 7, selectionPoint: [1, 2, 3], selectionRayOrigin: [4, 5, 6] },
+      { selectedNode: "/nodes/2", controllerIndex: 7, selectionPoint: [1, 2, 3], selectionRayOrigin: [4, 5, 6] }
     ]);
   });
 

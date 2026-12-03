@@ -193,6 +193,71 @@ describe("gltfi_runtime.m numeric-semantics parity (via harness.py's eval_m)", (
   });
 });
 
+describe("spec-exact math ops (KHR_interactivity Specification.adoc)", () => {
+  const evalAny = async (fn: string, args: unknown[]): Promise<any> => evalM(fn, args) as unknown;
+
+  it("transform is (vector, matrix), dimension-matched, column-major, no implicit w (L1652-L1683)", async () => {
+    // column-major float2x2 [c0, c1] = [1,2, 3,4]: out = c0*x + c1*y
+    expect(await evalAny("transform", [[1, 1], [1, 2, 3, 4]])).toEqual([4, 6]);
+    expect(await evalAny("transform", [[1, 2, 3], [1, 0, 0, 0, 2, 0, 0, 0, 3]])).toEqual([1, 4, 9]);
+    // float4 x float4x4: translation in column 3 is only applied through w
+    const t = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 6, 7, 1];
+    expect(await evalAny("transform", [[0, 0, 0, 1], t])).toEqual([5, 6, 7, 1]);
+    expect(await evalAny("transform", [[0, 0, 0, 0], t])).toEqual([0, 0, 0, 0]);
+  });
+
+  it("mix is component-wise with c of the same length as a and b (L803)", async () => {
+    expect(await evalAny("mix", [[0, 10], [10, 20], [0.5, 0]])).toEqual([5, 10]);
+    expect(await evalAny("mix", [0, 10, 0.25])).toBe(2.5);
+    const nm = await evalAny("mix", [[0, 0], [1, 1], [NaN, 0]]);
+    expect(nm[0]).toBe("NaN");
+    expect(nm[1]).toBe(0);
+  });
+
+  it("isNaN/isInf take a scalar float (L923-L952)", async () => {
+    expect(await evalM("isNaN", [NaN])).toBe(true);
+    expect(await evalM("isNaN", [1.0])).toBe(false);
+    expect(await evalM("isInf", [Infinity])).toBe(true);
+    expect(await evalM("isInf", [-Infinity])).toBe(true);
+    expect(await evalM("isInf", [1.0])).toBe(false);
+  });
+
+  it("length/normalize/dot accept scalar float (L1485-L1570)", async () => {
+    expect(await evalM("length", [-3.0])).toBe(3);
+    expect(await evalM("dot", [2.0, 4.0])).toBe(8);
+    expect(await evalAny("normalize", [-4.0])).toEqual({ value: -1, isValid: true });
+    expect(await evalAny("normalize", [0.0])).toEqual({ value: 0, isValid: false });
+    expect(await evalAny("normalize", [[3, 4]])).toEqual({ value: [0.6, 0.8], isValid: true });
+  });
+
+  it("matDecompose returns translation/rotation/scale only (L1884)", async () => {
+    const out = await evalAny("matDecompose", [[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 2, 3, 1]]);
+    expect(Object.keys(out).sort()).toEqual(["rotation", "scale", "translation"]);
+    expect(out.translation).toEqual([1, 2, 3]);
+    const bad = await evalAny("matDecompose", [new Array(16).fill(0)]);
+    expect(Object.keys(bad).sort()).toEqual(["rotation", "scale", "translation"]);
+  });
+
+  it("slerp: float2 signed-angle rotation, float3 quaternion rotation (L1684-L1748)", async () => {
+    const r2 = await evalAny("slerp", [[1, 0], [0, 2], 0.5]);
+    expect(r2[0]).toBeCloseTo(Math.SQRT1_2 * 1.5, 6);
+    expect(r2[1]).toBeCloseTo(Math.SQRT1_2 * 1.5, 6);
+    // clockwise: b is at -90 degrees, so the signed angle is negative
+    const r2n = await evalAny("slerp", [[1, 0], [0, -1], 0.5]);
+    expect(r2n[1]).toBeCloseTo(-Math.SQRT1_2, 6);
+    const r3 = await evalAny("slerp", [[1, 0, 0], [0, 2, 0], 0.5]);
+    expect(r3[0]).toBeCloseTo(Math.SQRT1_2 * 1.5, 6);
+    expect(r3[1]).toBeCloseTo(Math.SQRT1_2 * 1.5, 6);
+    expect(r3[2]).toBeCloseTo(0, 6);
+    // zero-length input falls back to (1-c)*a + c*b
+    expect(await evalAny("slerp", [[0, 0, 0], [2, 4, 6], 0.5])).toEqual([1, 2, 3]);
+    // antiparallel: any perpendicular axis; result stays unit-length at t=0.5
+    const ap = await evalAny("slerp", [[1, 0, 0], [-1, 0, 0], 0.5]);
+    expect(Math.hypot(...(ap as number[]))).toBeCloseTo(1, 6);
+    expect(ap[0]).toBeCloseTo(0, 6);
+  });
+});
+
 describe("engine.py end-to-end smoke test", () => {
   it("runs a hand-written build() function against a synthetic glTF document (rt.vars/on_start/set_var/ptr_set/ptr_get)", async () => {
     // Deliberately passes the pointer template's int param as a Python

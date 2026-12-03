@@ -259,8 +259,10 @@ def clampInt(a: int, b: int, c: int) -> int:
 def mix(a, b, c):
     av = _arr(a)
     bv = _arr(b)
-    t = _arr(c)[0] if _arr(c) else 0
-    return _scalarize([av[i] + (bv[i] - av[i]) * t for i in range(len(av))])
+    cv = _arr(c)
+    # spec L803: c has the same type/length as a and b; component-wise
+    # (1 - c[i]) * a[i] + c[i] * b[i]; NaN propagates.
+    return _scalarize([(1 - cv[i]) * av[i] + cv[i] * bv[i] for i in range(len(av))])
 
 
 def smoothStep(a, b, c):
@@ -307,11 +309,12 @@ def ge(a, b) -> bool:
 
 # --- special ---
 def isNaN(a) -> bool:
-    return any(x != x for x in _arr(a))
+    # spec L923-L952: scalar float only.
+    return a != a
 
 
 def isInf(a) -> bool:
-    return any(math.isinf(x) for x in _arr(a))
+    return math.isinf(a)
 
 
 def select(condition: bool, a, b):
@@ -511,11 +514,18 @@ def popcnt(a: int) -> int:
 
 
 # --- vector ---
-def length(a: list) -> float:
+def length(a) -> float:
+    # spec L1485-L1570: floatN includes scalar float; length(x) = |x|.
+    if not isinstance(a, list):
+        return abs(a)
     return kmath.hypot(*a)
 
 
-def normalize(a: list) -> dict:
+def normalize(a) -> dict:
+    # spec L1526-L1547; scalar float: value = x / |x| with the same isValid rule.
+    if not isinstance(a, list):
+        r = normalize([a])
+        return {"value": r["value"][0], "isValid": r["isValid"]}
     if any((x != x) or math.isinf(x) for x in a):
         return {"value": [0.0] * len(a), "isValid": False}
     len_ = kmath.hypot(*a)
@@ -524,7 +534,9 @@ def normalize(a: list) -> dict:
     return {"value": [x / len_ for x in a], "isValid": True}
 
 
-def dot(a: list, b: list) -> float:
+def dot(a, b) -> float:
+    if not isinstance(a, list):
+        return a * b  # scalar float: dot(x, y) = x * y
     n = min(len(a), len(b))
     total = 0.0
     for i in range(n):
@@ -559,10 +571,8 @@ def rotate3D(a: list, rotation: list) -> list:
 
 
 def transform(a: list, b: list) -> list:
-    matrix = a if len(a) == 16 else b
-    vector = b if len(a) == 16 else a
-    transformed = kmath.transform_vec3(matrix, vector)
-    return transformed if len(vector) == 4 else transformed[:3]
+    # spec L1652-L1683: a = vector, b = dimension-matched column-major matrix.
+    return kmath.transform_vec(a, b)
 
 
 def slerp(a: list, b: list, t: float) -> list:
@@ -601,6 +611,7 @@ def matCompose(translation: list, rotation: list, scale: list) -> list:
 
 
 def matDecompose(a: list) -> dict:
+    # spec L1884: translation, rotation, scale only (no isValid).
     return kmath.mat4_decompose(a)
 
 

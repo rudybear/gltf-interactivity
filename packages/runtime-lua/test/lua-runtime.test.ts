@@ -90,6 +90,67 @@ describe("m.lua numeric-semantics parity", () => {
   });
 });
 
+describe("spec-exact math ops (KHR_interactivity Specification.adoc)", () => {
+  const num = (lua: ReturnType<typeof freshLua>, code: string): number => lua.doStringSync(code) as number;
+
+  it("transform is (vector, matrix), dimension-matched, column-major, no implicit w (L1652-L1683)", () => {
+    const lua = freshLua();
+    expect(num(lua, "return m.transform({1, 1}, {1, 2, 3, 4})[1]")).toBe(4);
+    expect(num(lua, "return m.transform({1, 1}, {1, 2, 3, 4})[2]")).toBe(6);
+    expect(num(lua, "return m.transform({1, 2, 3}, {1,0,0, 0,2,0, 0,0,3})[3]")).toBe(9);
+    const t = "{1,0,0,0, 0,1,0,0, 0,0,1,0, 5,6,7,1}";
+    expect(num(lua, `return m.transform({0, 0, 0, 1}, ${t})[3]`)).toBe(7);
+    expect(num(lua, `return m.transform({0, 0, 0, 0}, ${t})[3]`)).toBe(0);
+    expect(num(lua, `return #m.transform({1, 2, 3}, {1,0,0, 0,1,0, 0,0,1})`)).toBe(3);
+  });
+
+  it("mix is component-wise with c of the same length as a and b (L803)", () => {
+    const lua = freshLua();
+    expect(num(lua, "return m.mix({0, 10}, {10, 20}, {0.5, 0})[1]")).toBe(5);
+    expect(num(lua, "return m.mix({0, 10}, {10, 20}, {0.5, 0})[2]")).toBe(10);
+    expect(num(lua, "return m.mix(0, 10, 0.25)")).toBe(2.5);
+    expect(lua.doStringSync("local r = m.mix({0, 0}, {1, 1}, {0/0, 0}) return r[1] ~= r[1] and r[2] == 0")).toBe(true);
+  });
+
+  it("isNaN/isInf take a scalar float (L923-L952)", () => {
+    const lua = freshLua();
+    expect(lua.doStringSync("return m.isNaN(0/0)")).toBe(true);
+    expect(lua.doStringSync("return m.isNaN(1.0)")).toBe(false);
+    expect(lua.doStringSync("return m.isInf(1/0)")).toBe(true);
+    expect(lua.doStringSync("return m.isInf(-1/0)")).toBe(true);
+    expect(lua.doStringSync("return m.isInf(1.0)")).toBe(false);
+  });
+
+  it("length/normalize/dot accept scalar float (L1485-L1570)", () => {
+    const lua = freshLua();
+    expect(num(lua, "return m.length(-3.0)")).toBe(3);
+    expect(num(lua, "return m.dot(2.0, 4.0)")).toBe(8);
+    expect(num(lua, "return m.normalize(-4.0).value")).toBe(-1);
+    expect(lua.doStringSync("return m.normalize(-4.0).isValid")).toBe(true);
+    expect(lua.doStringSync("return m.normalize(0.0).isValid")).toBe(false);
+    expect(num(lua, "return m.normalize({3, 4}).value[2]")).toBeCloseTo(0.8, 12);
+  });
+
+  it("matDecompose returns translation/rotation/scale only (L1884)", () => {
+    const lua = freshLua();
+    expect(lua.doStringSync("local r = m.matDecompose({1,0,0,0, 0,1,0,0, 0,0,1,0, 1,2,3,1}) return r.isValid == nil and r.translation[3] == 3")).toBe(true);
+    expect(lua.doStringSync("local z = {} for i = 1, 16 do z[i] = 0 end local r = m.matDecompose(z) return r.isValid == nil and r.rotation[4] == 1")).toBe(true);
+  });
+
+  it("slerp: float2 signed-angle rotation, float3 quaternion rotation (L1684-L1748)", () => {
+    const lua = freshLua();
+    const h = Math.SQRT1_2 * 1.5;
+    expect(num(lua, "return m.slerp({1, 0}, {0, 2}, 0.5)[1]")).toBeCloseTo(h, 6);
+    expect(num(lua, "return m.slerp({1, 0}, {0, 2}, 0.5)[2]")).toBeCloseTo(h, 6);
+    expect(num(lua, "return m.slerp({1, 0}, {0, -1}, 0.5)[2]")).toBeCloseTo(-Math.SQRT1_2, 6);
+    expect(num(lua, "return m.slerp({1, 0, 0}, {0, 2, 0}, 0.5)[1]")).toBeCloseTo(h, 6);
+    expect(num(lua, "return m.slerp({1, 0, 0}, {0, 2, 0}, 0.5)[2]")).toBeCloseTo(h, 6);
+    expect(num(lua, "return m.slerp({1, 0, 0}, {0, 2, 0}, 0.5)[3]")).toBeCloseTo(0, 6);
+    expect(num(lua, "return m.slerp({0, 0, 0}, {2, 4, 6}, 0.5)[3]")).toBe(3);
+    expect(num(lua, "return m.length(m.slerp({1, 0, 0}, {-1, 0, 0}, 0.5))")).toBeCloseTo(1, 6);
+  });
+});
+
 describe("engine.lua end-to-end smoke test", () => {
   it("runs a hand-written setup function against a synthetic glTF document (rt.vars/onStart/setVar/ptrGet/ptrSet)", () => {
     const lua = freshLua();

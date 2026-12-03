@@ -9,7 +9,7 @@
 --
 -- Multi-output ops (normalize, inverse, matDecompose, quatToAxisAngle,
 -- rgbToOkLCh/rgbFromOkLCh) return a single Lua table keyed by output-socket
--- name (value/isValid, translation/rotation/scale/isValid, axis/angle,
+-- name (value/isValid, translation/rotation/scale, axis/angle,
 -- l/c/h, r/g/b) — emit-lua's emitOp does `m.foo(...).value` / `.isValid` /
 -- etc, a straight dot-property read exactly like emit-ts's TS output, so
 -- the *shape* m.* returns must match, even though Lua has native multiple
@@ -228,10 +228,12 @@ m.clampInt = function(a, b, c) return i32(jsmax(b, jsmin(c, a))) end
 m.mix = function(a, b, c)
   local av = arr(a)
   local bv = arr(b)
-  local t = arr(c)[1] or 0
+  local cv = arr(c)
+  -- spec L803: c has the same type/length as a and b; component-wise
+  -- (1 - c[i]) * a[i] + c[i] * b[i]; NaN propagates.
   local out = {}
   for i = 1, #av do
-    out[i] = av[i] + (bv[i] - av[i]) * t
+    out[i] = (1 - cv[i]) * av[i] + cv[i] * bv[i]
   end
   return scalarize(out)
 end
@@ -259,21 +261,9 @@ m.gt = function(a, b) return a > b end
 m.ge = function(a, b) return a >= b end
 
 -- --- special ---
-m.isNaN = function(a)
-  local av = arr(a)
-  for i = 1, #av do
-    if av[i] ~= av[i] then return true end
-  end
-  return false
-end
-m.isInf = function(a)
-  local av = arr(a)
-  for i = 1, #av do
-    local x = av[i]
-    if x == math.huge or x == -math.huge then return true end
-  end
-  return false
-end
+-- spec L923-L952: isNaN / isInf take a scalar float only.
+m.isNaN = function(a) return a ~= a end
+m.isInf = function(a) return a == math.huge or a == -math.huge end
 m.select = function(condition, a, b)
   if condition then return a end
   return b
@@ -384,8 +374,17 @@ m.popcnt = function(a)
 end
 
 -- --- vector ---
-m.length = function(a) return kmath_hypot(table.unpack(a)) end
+-- spec L1485-L1570: floatN includes scalar float; length(x) = |x|.
+m.length = function(a)
+  if type(a) ~= "table" then return math.abs(a) end
+  return kmath_hypot(table.unpack(a))
+end
 m.normalize = function(a)
+  -- spec L1526-L1547; scalar float: value = x / |x| with the same isValid rule.
+  if type(a) ~= "table" then
+    local r = m.normalize({ a })
+    return { value = r.value[1], isValid = r.isValid }
+  end
   for i = 1, #a do
     if a[i] ~= a[i] or a[i] == math.huge or a[i] == -math.huge then
       local zero = {}
@@ -404,6 +403,7 @@ m.normalize = function(a)
   return { value = out, isValid = true }
 end
 m.dot = function(a, b)
+  if type(a) ~= "table" then return a * b end -- scalar float: dot(x, y) = x * y
   local n = math.min(#a, #b)
   local sum = 0
   for i = 1, n do sum = sum + a[i] * b[i] end
@@ -428,17 +428,8 @@ m.rotate3D = function(a, rotation)
     az + 2 * (qx * cy - qy * cx)
   }
 end
-m.transform = function(a, b)
-  local matrix = a
-  local vector = b
-  if #a ~= 16 then
-    matrix = b
-    vector = a
-  end
-  local transformed = kmath_transformVec3(matrix, vector)
-  if #vector == 4 then return transformed end
-  return { transformed[1], transformed[2], transformed[3] }
-end
+-- spec L1652-L1683: a = vector, b = dimension-matched column-major matrix.
+m.transform = function(a, b) return kmath_transformVec(a, b) end
 m.slerp = function(a, b, t) return kmath_vectorSlerp(a, b, t) end
 
 -- --- matrix ---
@@ -465,8 +456,9 @@ m.matMul = function(a, b)
 end
 m.matCompose = function(translation, rotation, scale) return kmath_mat4Compose(translation, rotation, scale) end
 m.matDecompose = function(a)
-  local res, isValid = kmath_mat4Decompose(a)
-  return { translation = res.translation, rotation = res.rotation, scale = res.scale, isValid = isValid }
+  -- spec L1884: translation, rotation, scale only (no isValid).
+  local res = kmath_mat4Decompose(a)
+  return { translation = res.translation, rotation = res.rotation, scale = res.scale }
 end
 
 -- --- quaternion ---

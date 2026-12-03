@@ -44,7 +44,7 @@ import {
   resolvePointerTemplate,
   rotate2D,
   toValue,
-  transformVec3,
+  transformVec,
   valueToNumberArray,
   vectorSlerp,
   canWritePointer,
@@ -139,6 +139,9 @@ export type RuntimeGraph = {
   eventReceivers: Map<number, number[]>;
   randomState: number;
   stoppedEvents: Set<string>;
+  // Event refs ("event:onSelect", ...) whose bubbling to ancestor chain levels
+  // was cancelled by an executed event/stopPropagation (spec L4504-L4547).
+  propagationStopped: Set<string>;
   trace?: number[];
   onPointerSet?: (pointer: string, value: number[] | boolean[] | number | boolean) => void;
   onDirty?: () => void;
@@ -167,11 +170,37 @@ export type EventPayload = {
   intParameter?: number;
   floatParameter?: number;
   expectedDuration?: number;
-  // Generic payload: every value socket of the custom event definition, by
-  // socket id (the four legacy fields above mirror the well-known ids and are
-  // what the conformance protocol reads).
+  // Generic payload: every value socket DECLARED by the custom event
+  // definition (graph.events[i].values, spec L4548-L4635, L5046-L5088), by
+  // socket id. This is the source of truth. The four fields above are derived
+  // convenience (see withLegacyFields): present only when the event declares a
+  // socket of that name; they are what the conformance protocol reads.
   values?: Record<string, Value>;
 };
+
+// Fills the derived convenience fields from the generic map. Absent when the
+// event does not declare the corresponding socket.
+export function withLegacyFields(payload: EventPayload): EventPayload {
+  const v = payload.values ?? {};
+  const first = (id: string): unknown => (v[id] ? (v[id].data as unknown[])[0] : undefined);
+  delete payload.boolParameter;
+  delete payload.intParameter;
+  delete payload.floatParameter;
+  delete payload.expectedDuration;
+  if (v.boolParameter) {
+    payload.boolParameter = Boolean(first("boolParameter"));
+  }
+  if (v.intParameter) {
+    payload.intParameter = Math.trunc(Number(first("intParameter")));
+  }
+  if (v.floatParameter) {
+    payload.floatParameter = Number(first("floatParameter"));
+  }
+  if (v.expectedDuration) {
+    payload.expectedDuration = Number(first("expectedDuration"));
+  }
+  return payload;
+}
 
 // Shape of a KHR_interactivity conformance-corpus test-oracle JSON file. Env
 // neutral: describing it here doesn't require file I/O.
@@ -612,8 +641,11 @@ function evaluateValue(runtime: RuntimeGraph, nodeId: number, socket: string, st
       const a = getInput(runtime, nodeId, "a", stack);
       const b = getInput(runtime, nodeId, "b", stack);
       const c = getInput(runtime, nodeId, "c", stack);
-      const t = valueToNumberArray(c)[0] ?? 0;
-      const out = valueToNumberArray(a).map((item, index) => item + (valueToNumberArray(b)[index] - item) * t);
+      // Spec L803: `c` has the same type as a and b; component-wise
+      // out[i] = (1 - c[i]) * a[i] + c[i] * b[i]; NaN propagates (spec L470).
+      const bv = valueToNumberArray(b);
+      const cv = valueToNumberArray(c);
+      const out = valueToNumberArray(a).map((item, index) => (1 - cv[index]) * item + cv[index] * bv[index]);
       result = floatValue(out);
       break;
     }
@@ -633,6 +665,7 @@ function evaluateValue(runtime: RuntimeGraph, nodeId: number, socket: string, st
       break;
     }
     case "math/length": {
+      // Spec L1485-L1520: floatN includes scalar float (hypot semantics).
       const a = valueToNumberArray(getInput(runtime, nodeId, "a", stack));
       const len = Math.hypot(...a);
       result = floatValue([len]);
@@ -650,14 +683,10 @@ function evaluateValue(runtime: RuntimeGraph, nodeId: number, socket: string, st
       break;
     }
     case "math/normalize": {
+      // Spec L1526-L1547: length zero/NaN/+inf => isValid false, value all +0.
       const a = valueToNumberArray(getInput(runtime, nodeId, "a", stack));
-      if (!a.every(Number.isFinite)) {
-        setOutput(runtime, nodeId, "isValid", boolValue([false]));
-        result = floatValue(a.map(() => 0));
-        break;
-      }
       const len = Math.hypot(...a);
-      if (!len) {
+      if (!(len > 0) || len === Infinity) {
         setOutput(runtime, nodeId, "isValid", boolValue([false]));
         result = floatValue(a.map(() => 0));
       } else {
@@ -667,13 +696,14 @@ function evaluateValue(runtime: RuntimeGraph, nodeId: number, socket: string, st
       break;
     }
     case "math/isNaN": {
+      // Spec L923-L952: scalar float only.
       const a = valueToNumberArray(getInput(runtime, nodeId, "a", stack));
-      result = boolValue([a.some((item) => Number.isNaN(item))]);
+      result = boolValue([Number.isNaN(a[0])]);
       break;
     }
     case "math/isInf": {
       const a = valueToNumberArray(getInput(runtime, nodeId, "a", stack));
-      result = boolValue([a.some((item) => item === Infinity || item === -Infinity)]);
+      result = boolValue([a[0] === Infinity || a[0] === -Infinity]);
       break;
     }
     case "math/saturate": {
@@ -977,10 +1007,9 @@ function evaluateValue(runtime: RuntimeGraph, nodeId: number, socket: string, st
     case "math/transform": {
       const a = valueToNumberArray(getInput(runtime, nodeId, "a", stack));
       const b = valueToNumberArray(getInput(runtime, nodeId, "b", stack));
-      const matrix = a.length === 16 ? a : b;
-      const vector = a.length === 16 ? b : a;
-      const transformed = transformVec3(matrix, vector);
-      result = vector.length === 4 ? { type: "float4", data: transformed } : { type: "float3", data: transformed.slice(0, 3) };
+      // Spec L1652-L1683: a = vector, b = matrix of matching dimension; no implicit w.
+      const transformed = transformVec(a, b);
+      result = { type: (a.length === 2 ? "float2" : a.length === 3 ? "float3" : "float4") as "float2", data: transformed };
       break;
     }
     case "math/matCompose": {
@@ -992,11 +1021,10 @@ function evaluateValue(runtime: RuntimeGraph, nodeId: number, socket: string, st
     }
     case "math/matDecompose": {
       const a = valueToNumberArray(getInput(runtime, nodeId, "a", stack));
-      const { translation, rotation, scale, isValid } = mat4Decompose(a);
+      const { translation, rotation, scale } = mat4Decompose(a); // spec L1884: no isValid
       setOutput(runtime, nodeId, "translation", { type: "float3", data: translation });
       setOutput(runtime, nodeId, "rotation", { type: "float4", data: rotation });
       setOutput(runtime, nodeId, "scale", { type: "float3", data: scale });
-      setOutput(runtime, nodeId, "isValid", boolValue([isValid]));
       result = { type: "float3", data: translation };
       break;
     }
@@ -1158,8 +1186,6 @@ function evaluateValue(runtime: RuntimeGraph, nodeId: number, socket: string, st
       if (socket === "selectedNode") {
         const index = runtime.selectedNodeIndex;
         result = { type: "ref" as ValueType, data: [index >= 0 ? `/nodes/${index}` : ""] };
-      } else if (socket === "selectedNodeIndex") {
-        result = intValue([runtime.selectedNodeIndex]);
       } else if (socket === "selectionPoint") {
         result = { type: "float3" as ValueType, data: [...runtime.selectionPoint] };
       } else if (socket === "selectionRayOrigin") {
@@ -1200,21 +1226,14 @@ function evaluateValue(runtime: RuntimeGraph, nodeId: number, socket: string, st
         break;
       }
       const payload = getEventPayload(runtime, node);
-      // Spec event/receive: output value sockets are those of the custom
-      // event definition; unset ones hold the definition's initial value or
-      // the type-default. All receivers of one occurrence see the same values.
+      // Spec L4573-L4586 / L5046-L5088: output value sockets are exactly those of
+      // the custom event definition; values not set by the sender hold the
+      // definition's initial value or the type-default. All receivers of one
+      // occurrence see the same values. Undeclared sockets yield nothing.
       const receiveEvent = getConfigValue(node, "event") as number | undefined;
       const generic = payload.values?.[socket] ?? (receiveEvent === undefined ? undefined : eventSocketDefault(runtime, receiveEvent, socket));
       if (generic) {
         result = cloneValue(generic);
-      } else if (socket === "boolParameter") {
-        result = boolValue([payload.boolParameter ?? false]);
-      } else if (socket === "intParameter") {
-        result = intValue([payload.intParameter ?? 0]);
-      } else if (socket === "floatParameter") {
-        result = floatValue([payload.floatParameter ?? 0]);
-      } else if (socket === "expectedDuration") {
-        result = floatValue([payload.expectedDuration ?? 0]);
       }
       break;
     }
@@ -2093,13 +2112,15 @@ function getEventPayload(runtime: RuntimeGraph, node: GraphNode): EventPayload {
   if (payload) {
     return payload;
   }
-  const eventDefaults = runtime.graph.events?.[index]?.values ?? {};
-  return {
-    boolParameter: Boolean(eventDefaults.boolParameter?.value?.[0] ?? false),
-    intParameter: Number(eventDefaults.intParameter?.value?.[0] ?? 0),
-    floatParameter: Number(eventDefaults.floatParameter?.value?.[0] ?? 0),
-    expectedDuration: Number(eventDefaults.expectedDuration?.value?.[0] ?? 0)
-  };
+  // Nothing sent yet: every declared socket carries its initial value/type-default.
+  const values: Record<string, Value> = {};
+  for (const id of Object.keys(runtime.graph.events?.[index]?.values ?? {})) {
+    const def = eventSocketDefault(runtime, index, id);
+    if (def) {
+      values[id] = def;
+    }
+  }
+  return withLegacyFields({ values });
 }
 function runFlow(runtime: RuntimeGraph, node: GraphNode, socket: string) {
   const flow = node.flows?.[socket];
@@ -2133,27 +2154,17 @@ function executeNodeFlow(runtime: RuntimeGraph, nodeId: number, socket: string, 
       const eventIndex = getConfigValue(node, "event") as number | undefined;
       if (eventIndex !== undefined) {
         const payload: EventPayload = { values: {} };
-        // Spec event/send: one input per value socket of the event definition
-        // (an unwired one carries the initial value / type-default).
+        // Spec L4573-L4586: event/send has one input per value socket of the
+        // event definition and ONLY those; an unwired one carries the initial
+        // value / type-default, so every declared value is reset per activation.
         const defIds = Object.keys(runtime.graph.events?.[eventIndex]?.values ?? {});
-        for (const id of new Set([...defIds, ...Object.keys(node.values ?? {})])) {
+        for (const id of defIds) {
           const sent = node.values?.[id] ? getInput(runtime, nodeId, id, stack) : eventSocketDefault(runtime, eventIndex, id);
           if (sent) {
             payload.values![id] = cloneValue(sent);
           }
         }
-        if (node.values?.boolParameter) {
-          payload.boolParameter = Boolean(valueToNumberArray(getInput(runtime, nodeId, "boolParameter", stack))[0]);
-        }
-        if (node.values?.intParameter) {
-          payload.intParameter = Math.trunc(valueToNumberArray(getInput(runtime, nodeId, "intParameter", stack))[0] ?? 0);
-        }
-        if (node.values?.floatParameter) {
-          payload.floatParameter = valueToNumberArray(getInput(runtime, nodeId, "floatParameter", stack))[0] ?? 0;
-        }
-        if (node.values?.expectedDuration) {
-          payload.expectedDuration = valueToNumberArray(getInput(runtime, nodeId, "expectedDuration", stack))[0] ?? 0;
-        }
+        withLegacyFields(payload);
         runtime.eventPayloads.set(eventIndex, payload);
         const eventRef = `event:custom:${eventIndex}`;
         runtime.stoppedEvents.delete(eventRef);
@@ -2438,6 +2449,12 @@ function executeNodeFlow(runtime: RuntimeGraph, nodeId: number, socket: string, 
       const stopImmediate = Boolean(valueToNumberArray(getInput(runtime, nodeId, "stopImmediate", stack))[0]);
       const eventInput = getInput(runtime, nodeId, "event", stack);
       const eventRef = eventInput.type === "ref" ? String(eventInput.data[0] ?? "") : "";
+      // Spec L4504-L4547: either mode cancels propagation of the occurrence to
+      // ancestor handlers (scene-graph bubbling for select/hover); stopImmediate
+      // additionally cancels the not-yet-activated handlers of the same event.
+      if (eventRef && !eventRef.startsWith("event:custom:")) {
+        runtime.propagationStopped.add(eventRef);
+      }
       if (stopImmediate && eventRef) {
         runtime.stoppedEvents.add(eventRef);
       }
@@ -2720,6 +2737,7 @@ export function createRuntime(
     eventReceivers,
     randomState: 123456789,
     stoppedEvents: new Set(),
+    propagationStopped: new Set(),
     onPointerSet: options.onPointerSet,
     onDirty: options.onDirty
   } satisfies RuntimeGraph);

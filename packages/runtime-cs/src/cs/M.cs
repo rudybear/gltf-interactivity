@@ -166,29 +166,18 @@ public static class M
     }
     public static int ClampInt(int a, int b, int c) => Math.Max(b, Math.Min(c, a));
 
-    // c (interpolation factor) is DECLARED scalar "float" in registry.ts's
-    // math/mix overload (a,b:F, c:float), but packages/runtime/src/
-    // interpreter.ts's actual case "math/mix" (the conformance-tested
-    // authority) reads c via plain `valueToNumberArray(c)[0] ?? 0` with NO
-    // type restriction — i.e. a real graph CAN wire a vector-producing node
-    // into "c" and only its first component is used as the interpolation
-    // factor (m.py's own `mix` mirrors this exact tolerance: `t = _arr(c)[0]
-    // if _arr(c) else 0`). So all four (a/b scalar-or-vector) x (c scalar-
-    // or-vector) combinations are real, reachable overloads here, not just
-    // the two the registry's literal declaration would suggest.
-    public static double Mix(double a, double b, double c) => a + (b - a) * c;
-    public static double[] Mix(double[] a, double[] b, double c)
+    // Spec L803: c has the same type as a and b; component-wise
+    // out[i] = (1 - c[i]) * a[i] + c[i] * b[i]. NaN propagates (spec L470).
+    public static double Mix(double a, double b, double c) => (1 - c) * a + c * b;
+    public static double[] Mix(double[] a, double[] b, double[] c)
     {
         var outArr = new double[a.Length];
         for (var i = 0; i < a.Length; i++)
         {
-            var bv = i < b.Length ? b[i] : b[0];
-            outArr[i] = a[i] + (bv - a[i]) * c;
+            outArr[i] = (1 - c[i]) * a[i] + c[i] * b[i];
         }
         return outArr;
     }
-    public static double[] Mix(double[] a, double[] b, double[] c) => Mix(a, b, c.Length > 0 ? c[0] : 0.0);
-    public static double Mix(double a, double b, double[] c) => Mix(a, b, c.Length > 0 ? c[0] : 0.0);
 
     public static double SmoothStep(double a, double b, double c)
     {
@@ -237,32 +226,9 @@ public static class M
 
     // --- special ---
     public static bool IsNaN(double a) => double.IsNaN(a);
-    public static bool IsNaN(double[] a)
-    {
-        foreach (var x in a)
-        {
-            if (double.IsNaN(x))
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
+    // Spec L923-L952: isNaN/isInf take a scalar float only.
     // Spec "Is Infinity": true iff +-Infinity (NaN is NOT infinite).
     public static bool IsInf(double a) => double.IsInfinity(a);
-    public static bool IsInf(double[] a)
-    {
-        foreach (var x in a)
-        {
-            if (double.IsInfinity(x))
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
     public static T Select<T>(bool condition, T a, T b) => condition ? a : b;
 
     public static T SwitchCase<T>(int selection, int[] cases, T[] values, T dflt)
@@ -370,19 +336,28 @@ public static class M
     public static int Popcnt(int a) => BitOperations.PopCount(unchecked((uint)a));
 
     // --- vector ---
+    // Spec L1485-L1570: floatN includes scalar float (length = |x|,
+    // normalize = x/|x| with isValid, dot = x*y).
+    public static double Length(double a) => Math.Abs(a);
     public static double Length(double[] a) => KMath.Hypot(a);
+
+    public static (double Value, bool IsValid) Normalize(double a)
+    {
+        var len = Math.Abs(a);
+        // Spec L1526-L1547: zero, NaN or +inf length => isValid false, value +0.
+        if (!(len > 0) || double.IsPositiveInfinity(len))
+        {
+            return (0.0, false);
+        }
+        return (a / len, true);
+    }
+    public static double Dot(double a, double b) => a * b;
 
     public static (double[] Value, bool IsValid) Normalize(double[] a)
     {
-        foreach (var x in a)
-        {
-            if (double.IsNaN(x) || double.IsInfinity(x))
-            {
-                return (new double[a.Length], false);
-            }
-        }
         var len = KMath.Hypot(a);
-        if (len == 0)
+        // Spec L1540: zero, NaN or +inf length => isValid false, value all +0.
+        if (!(len > 0) || double.IsPositiveInfinity(len))
         {
             return (new double[a.Length], false);
         }
@@ -428,13 +403,8 @@ public static class M
         };
     }
 
-    public static double[] Transform(double[] a, double[] b)
-    {
-        var matrix = a.Length == 16 ? a : b;
-        var vector = a.Length == 16 ? b : a;
-        var transformed = KMath.TransformVec3(matrix, vector);
-        return vector.Length == 4 ? transformed : new[] { transformed[0], transformed[1], transformed[2] };
-    }
+    // Spec L1652-L1683: a = vector, b = matrix of matching dimension.
+    public static double[] Transform(double[] a, double[] b) => KMath.TransformVec(a, b);
 
     public static double[] Slerp(double[] a, double[] b, double t) => KMath.VectorSlerp(a, b, t);
 
@@ -467,7 +437,8 @@ public static class M
 
     public static double[] MatCompose(double[] translation, double[] rotation, double[] scale) => KMath.Mat4Compose(translation, rotation, scale);
 
-    public static (double[] Translation, double[] Rotation, double[] Scale, bool IsValid) MatDecompose(double[] a) => KMath.Mat4Decompose(a);
+    // Spec L1884: no isValid output.
+    public static (double[] Translation, double[] Rotation, double[] Scale) MatDecompose(double[] a) => KMath.Mat4Decompose(a);
 
     // --- quaternion ---
     public static double[] QuatConjugate(double[] a) => new[] { -a[0], -a[1], -a[2], a[3] };
