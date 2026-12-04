@@ -328,6 +328,16 @@ def _write_pointer_channel(gltf: dict, ch: dict, sampled: list):
                 cur[token] = {}
             cur = cur[token]
     last = tokens[-1]
+    # A node with a static `matrix` has no TRS state of its own (ObjectModel.adoc):
+    # its translation is the matrix's last column, rotation / scale are undefined.
+    if (tokens[0] == "nodes" and len(tokens) == 3 and isinstance(cur, dict) and isinstance(cur.get("matrix"), list)
+            and len(cur["matrix"]) == 16 and last in ("translation", "rotation", "scale")):
+        if last != "translation" or not isinstance(value, list):
+            return None
+        m = [float(x) for x in cur["matrix"]]
+        m[12], m[13], m[14] = value[0], value[1], value[2]
+        cur["matrix"] = m
+        return value
     if isinstance(cur, list):
         cur[int(last)] = value
     else:
@@ -485,9 +495,10 @@ def apply_animation_at(host: dict, animation_index: int, requested: float, on_ch
     for ch in plan["channels"]:
         if ch["ptype"] is not None:
             written = _write_pointer_channel(gltf, ch, _sample_channel(ch, t))
-            if on_channel_write:
-                on_channel_write(ch["pointer"], written)
-            wrote_any = True
+            if written is not None:
+                if on_channel_write:
+                    on_channel_write(ch["pointer"], written)
+                wrote_any = True
             continue
         node = _list_get(nodes, ch["node"])
         if node is None:
@@ -498,6 +509,17 @@ def apply_animation_at(host: dict, animation_index: int, requested: float, on_ch
             node["visible"] = visible
             if on_channel_write:
                 on_channel_write(ch["pointer"], visible)
+            wrote_any = True
+            continue
+        if isinstance(node.get("matrix"), list) and len(node["matrix"]) == 16 and ch["path"] in ("translation", "rotation", "scale"):
+            # Static-matrix node (ObjectModel.adoc): only the translation is defined.
+            if ch["path"] != "translation":
+                continue
+            m = [float(x) for x in node["matrix"]]
+            m[12], m[13], m[14] = sampled[0], sampled[1], sampled[2]
+            node["matrix"] = m
+            if on_channel_write:
+                on_channel_write(ch["pointer"], sampled)
             wrote_any = True
             continue
         node[ch["path"]] = sampled

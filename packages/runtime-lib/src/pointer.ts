@@ -49,6 +49,11 @@ function decodeToken(token: string): string {
   return token.replace(/~1/g, "/").replace(/~0/g, "~");
 }
 
+function nodeHasStaticMatrix(node: unknown): boolean {
+  const m = (node as { matrix?: unknown } | undefined)?.matrix;
+  return Array.isArray(m) && m.length === 16;
+}
+
 function computeLocalMatrix(node: unknown): number[] {
   const n = node as { matrix?: unknown; translation?: unknown; rotation?: unknown; scale?: unknown } | undefined;
   if (Array.isArray(n?.matrix) && n.matrix.length === 16) {
@@ -213,6 +218,11 @@ function resolvePointerValue(gltf: any, resolved: string): { value: any; isValid
   for (let i = 0; i < tokens.length; i += 1) {
     const token = tokens[i];
     if (current === undefined || current === null) {
+      // ObjectModel.adoc: `*.length` of an array that is not defined is 0,
+      // including the array of an extension object the asset lacks.
+      if (token.endsWith(".length") && i >= 2 && tokens[i - 2] === "extensions" && i === tokens.length - 1) {
+        return { value: 0, isValid: true };
+      }
       return { value: undefined, isValid: false };
     }
     if (token.endsWith(".length")) {
@@ -220,8 +230,8 @@ function resolvePointerValue(gltf: any, resolved: string): { value: any; isValid
       if (base === "weights") {
         return resolveWeightsLength(gltf, nodeIndex, meshIndex);
       }
-      if (!(base in current)) {
-        return { value: 0, isValid: false };
+      if (!(base in current) || current[base] === undefined) {
+        return { value: 0, isValid: typeof current === "object" && !Array.isArray(current) };
       }
       current = current[base];
       return { value: Array.isArray(current) ? current.length : 0, isValid: Array.isArray(current) };
@@ -231,6 +241,15 @@ function resolvePointerValue(gltf: any, resolved: string): { value: any; isValid
       return { value: matrix, isValid: true };
     }
     if (token === "[]") {
+      return { value: undefined, isValid: false };
+    }
+    // ObjectModel.adoc: a node with a static `matrix` has translation = last
+    // column of the matrix; rotation and scale are undefined.
+    if (nodeIndex !== null && current === gltf?.nodes?.[nodeIndex] && nodeHasStaticMatrix(current)
+      && (token === "translation" || token === "rotation" || token === "scale")) {
+      if (token === "translation") {
+        return { value: [current.matrix[12], current.matrix[13], current.matrix[14]].map(Number), isValid: true };
+      }
       return { value: undefined, isValid: false };
     }
     if (nodeIndex !== null && current === gltf?.nodes?.[nodeIndex] && current[token] === undefined) {
@@ -311,6 +330,20 @@ function setPointerValue(gltf: any, resolved: string, value: unknown): boolean {
     }
     if (token === "matrix" && isLast && nodeIndex !== null) {
       gltf.nodes[nodeIndex].matrix = value;
+      return true;
+    }
+    // Static-matrix node: translation writes the matrix's last column,
+    // rotation / scale are undefined pointers (ObjectModel.adoc).
+    if (isLast && nodeIndex !== null && current === gltf.nodes?.[nodeIndex] && nodeHasStaticMatrix(current)
+      && (token === "translation" || token === "rotation" || token === "scale")) {
+      if (token !== "translation" || !Array.isArray(value) || value.length !== 3) {
+        return false;
+      }
+      const next = (current as { matrix: unknown[] }).matrix.map(Number);
+      next[12] = value[0] as number;
+      next[13] = value[1] as number;
+      next[14] = value[2] as number;
+      (current as { matrix: unknown[] }).matrix = next;
       return true;
     }
     const nextToken = tokens[i + 1];
@@ -414,11 +447,11 @@ function buildEffectivePointer(pointer: string, args: Record<string, unknown>): 
   const out: string[] = [];
   for (const segment of pointer.split("/")) {
     if (segment.startsWith("[") && segment.endsWith("]") && segment.length > 2) {
-      out.push(String(args[segment.slice(1, -1)] ?? 0));
+      out.push(String(args[decodeToken(segment.slice(1, -1))] ?? 0));
       continue;
     }
     if (segment.startsWith("{") && segment.endsWith("}") && segment.length > 2) {
-      const ref = String(args[segment.slice(1, -1)] ?? "");
+      const ref = String(args[decodeToken(segment.slice(1, -1))] ?? "");
       if (!ref) {
         return null;
       }
@@ -446,9 +479,9 @@ function extractPointerParams(pointer: string): PointerParam[] {
   const params: PointerParam[] = [];
   for (const segment of pointer.split("/")) {
     if (segment.startsWith("[") && segment.endsWith("]") && segment.length > 2) {
-      params.push({ name: segment.slice(1, -1), kind: "int" });
+      params.push({ name: decodeToken(segment.slice(1, -1)), kind: "int" });
     } else if (segment.startsWith("{") && segment.endsWith("}") && segment.length > 2) {
-      params.push({ name: segment.slice(1, -1), kind: "ref" });
+      params.push({ name: decodeToken(segment.slice(1, -1)), kind: "ref" });
     }
   }
   return params;

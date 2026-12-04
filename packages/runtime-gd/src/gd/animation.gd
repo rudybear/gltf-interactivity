@@ -420,6 +420,20 @@ static func _write_pointer_channel(gltf, channel: Dictionary, sampled: Array):
 				cur[token.to_int()] = child
 		cur = child
 	var last: String = tokens[tokens.size() - 1]
+	# A node with a static `matrix` has no TRS state of its own (ObjectModel.adoc):
+	# its translation is the matrix's last column, rotation / scale are undefined.
+	if tokens[0] == "nodes" and tokens.size() == 3 and cur is Dictionary and cur.get("matrix") is Array and cur["matrix"].size() == 16 \
+			and (last == "translation" or last == "rotation" or last == "scale"):
+		if last != "translation" or not (value is Array):
+			return null
+		var m := []
+		for x in cur["matrix"]:
+			m.append(float(x))
+		m[12] = value[0]
+		m[13] = value[1]
+		m[14] = value[2]
+		cur["matrix"] = m
+		return value
 	if cur is Dictionary:
 		cur[last] = value
 	elif cur is Array and last.is_valid_int() and last.to_int() < cur.size():
@@ -611,9 +625,10 @@ static func apply_animation_at(host: Dictionary, animation_index: int, requested
 	for channel in plan["channels"]:
 		if channel["ptype"] != null:
 			var written = _write_pointer_channel(gltf, channel, _sample_channel(channel, t))
-			if on_channel_write.is_valid():
-				on_channel_write.call(channel["pointer"], written)
-			wrote_any = true
+			if written != null:
+				if on_channel_write.is_valid():
+					on_channel_write.call(channel["pointer"], written)
+				wrote_any = true
 			continue
 		var node_index: int = channel["node"]
 		var node = nodes[node_index] if (node_index >= 0 and node_index < nodes.size()) else null
@@ -626,6 +641,20 @@ static func apply_animation_at(host: Dictionary, animation_index: int, requested
 			if on_channel_write.is_valid():
 				on_channel_write.call(channel["pointer"], vis)
 			wrote_any = true
+			continue
+		if node.get("matrix") is Array and node["matrix"].size() == 16 and (channel["path"] == "translation" or channel["path"] == "rotation" or channel["path"] == "scale"):
+			# Static-matrix node (ObjectModel.adoc): only the translation is defined.
+			if channel["path"] == "translation":
+				var m := []
+				for x in node["matrix"]:
+					m.append(float(x))
+				m[12] = sampled[0]
+				m[13] = sampled[1]
+				m[14] = sampled[2]
+				node["matrix"] = m
+				if on_channel_write.is_valid():
+					on_channel_write.call(channel["pointer"], sampled)
+				wrote_any = true
 			continue
 		node[channel["path"]] = sampled
 		if on_channel_write.is_valid():

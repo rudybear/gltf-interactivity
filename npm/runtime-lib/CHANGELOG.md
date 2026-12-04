@@ -1,4 +1,10 @@
 # Changelog
+
+## 0.3.1 - 2026-12-03
+
+- Compiled engines (TS, Lua, Python, C#, GDScript) follow the Object Model rules the reference interpreter was fixed to (see `@gltfi/runtime` 0.3.1): `*.length` of an absent array is a valid 0; a matrix-only node reads its translation from the matrix (rotation / scale undefined, translation writable, rotation / scale writes take `err`, animation channels update the matrix translation only); pointer template parameter ids are JSON-pointer escaped (`[my~1index]` looks up the argument `my/index`).
+- `rt.setVar` / `V.<name>` assignments are unchanged; a multi-variable `variable/set` is now lowered by `@gltfi/ir` to temporaries captured before the first assignment, so a swap works in every language. emit-lua quotes template argument ids that are not Lua identifiers (`["my/index"] = x`), parse-lua reads them back.
+
 - Object Model pointer fixes and KHR_animation_pointer playback in the compiled engines (read-only/unknown/out-of-range set -> `err`, get type check and reference resolution, pointer animation channels); `EngineOptions.buffers` takes the data of every glTF buffer (data URIs, external .bin). Same behaviour as `@gltfi/runtime` 0.3.0 (see its changelog).
 
 ## 0.3.0 - 2026-12-01

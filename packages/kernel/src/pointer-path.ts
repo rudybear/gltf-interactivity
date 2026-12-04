@@ -32,6 +32,13 @@
 // spec §3.3.3.1).
 export type PointerTemplateParam = { name: string; kind: "int" | "ref" };
 
+// Template parameter ids are JSON-pointer escaped inside the pointer string
+// ("~1" stands for "/", "~0" for "~"; spec JSON Pointer Templates): the
+// parameter's input socket id is the DECODED name (`[my~1index]` -> `my/index`).
+export function decodePointerTemplateName(escaped: string): string {
+  return escaped.replace(/~1/g, "/").replace(/~0/g, "~");
+}
+
 // Parses a JSON Pointer Template string (e.g.
 // "/nodes/[nodeIndex]/extensions/KHR_node_visibility/visible", or
 // "/extensions/KHR_interactivity/delays/{delayRef}") into its ordered list
@@ -41,9 +48,9 @@ export function parsePointerTemplate(pointer: string): PointerTemplateParam[] {
   const params: PointerTemplateParam[] = [];
   for (const segment of pointer.split("/")) {
     if (segment.startsWith("[") && segment.endsWith("]") && segment.length > 2) {
-      params.push({ name: segment.slice(1, -1), kind: "int" });
+      params.push({ name: decodePointerTemplateName(segment.slice(1, -1)), kind: "int" });
     } else if (segment.startsWith("{") && segment.endsWith("}") && segment.length > 2) {
-      params.push({ name: segment.slice(1, -1), kind: "ref" });
+      params.push({ name: decodePointerTemplateName(segment.slice(1, -1)), kind: "ref" });
     }
   }
   return params;
@@ -68,11 +75,11 @@ export function resolvePointerTemplate(pointer: string, inputs: Record<string, n
   const out: string[] = [];
   for (const segment of segments) {
     if (segment.startsWith("[") && segment.endsWith("]") && segment.length > 2) {
-      out.push(String(inputs[segment.slice(1, -1)] ?? 0));
+      out.push(String(inputs[decodePointerTemplateName(segment.slice(1, -1))] ?? 0));
       continue;
     }
     if (segment.startsWith("{") && segment.endsWith("}") && segment.length > 2) {
-      const ref = String(inputs[segment.slice(1, -1)] ?? "");
+      const ref = String(inputs[decodePointerTemplateName(segment.slice(1, -1))] ?? "");
       if (!ref) {
         return null;
       }

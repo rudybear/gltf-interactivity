@@ -198,6 +198,10 @@ local function ptr_splitTokens(s)
   return out
 end
 
+local function ptr_hasStaticMatrix(node)
+  return type(node) == "table" and type(node.matrix) == "table" and #node.matrix == 16
+end
+
 local function ptr_computeLocalMatrix(node)
   if type(node) == "table" and type(node.matrix) == "table" and #node.matrix == 16 then
     local out = {}
@@ -764,14 +768,21 @@ local function ptr_resolvePointerValue(gltf, resolved)
   local meshIndex = nil
   for i = 1, #tokens do
     local token = tokens[i]
-    if current == nil then return nil, false end
+    if current == nil then
+      -- ObjectModel.adoc: `*.length` of an array that is not defined is 0,
+      -- including the array of an extension object the asset lacks.
+      if token:match("%.length$") and i >= 3 and tokens[i - 2] == "extensions" and i == #tokens then
+        return 0, true
+      end
+      return nil, false
+    end
 
     if token:match("%.length$") then
       local base = token:sub(1, #token - 7)
       if base == "weights" then
         return ptr_resolveWeightsLength(gltf, nodeIndex, meshIndex)
       end
-      if current[base] == nil then return 0, false end
+      if current[base] == nil then return 0, type(current) == "table" end
       local next_ = current[base]
       local isArr = type(next_) == "table"
       if isArr then return #next_, true end
@@ -784,6 +795,15 @@ local function ptr_resolvePointerValue(gltf, resolved)
     elseif token == "[]" then
       return nil, false
     else
+      -- ObjectModel.adoc: a node with a static `matrix` has translation = last
+      -- column of the matrix; rotation and scale are undefined.
+      if nodeIndex ~= nil and current == gltf.nodes[nodeIndex + 1] and ptr_hasStaticMatrix(current)
+          and (token == "translation" or token == "rotation" or token == "scale") then
+        if token == "translation" then
+          return { current.matrix[13] + 0.0, current.matrix[14] + 0.0, current.matrix[15] + 0.0 }, true
+        end
+        return nil, false
+      end
       if nodeIndex ~= nil and current == gltf.nodes[nodeIndex + 1] and current[token] == nil then
         if token == "translation" then return { 0, 0, 0 }, true end
         if token == "rotation" then return { 0, 0, 0, 1 }, true end
@@ -861,6 +881,17 @@ local function ptr_setPointerValue(gltf, resolved, value)
     end
     if token == "matrix" and isLast and nodeIndex ~= nil then
       gltf.nodes[nodeIndex + 1].matrix = value
+      return true
+    end
+    -- Static-matrix node: translation writes the matrix's last column,
+    -- rotation / scale are undefined pointers (ObjectModel.adoc).
+    if isLast and nodeIndex ~= nil and current == gltf.nodes[nodeIndex + 1] and ptr_hasStaticMatrix(current)
+        and (token == "translation" or token == "rotation" or token == "scale") then
+      if token ~= "translation" or type(value) ~= "table" or #value ~= 3 then return false end
+      local nxt = {}
+      for k = 1, 16 do nxt[k] = current.matrix[k] + 0.0 end
+      nxt[13], nxt[14], nxt[15] = value[1], value[2], value[3]
+      current.matrix = nxt
       return true
     end
     local nextToken = tokens[i + 1]
@@ -976,7 +1007,7 @@ local function ptr_buildEffectivePointer(pointer, args)
     local first = segment:sub(1, 1)
     local last = segment:sub(-1)
     if first == "[" and last == "]" and #segment > 2 then
-      local key = segment:sub(2, -2)
+      local key = (ptr_decodeToken(segment:sub(2, -2)))
       local v = args[key]
       if v == nil then v = 0 end
       -- NOT plain `tostring(v)`: an "[intParam]" value arriving as Lua's
@@ -991,7 +1022,7 @@ local function ptr_buildEffectivePointer(pointer, args)
       -- Lua's two number subtypes it happens to be.
       out[#out + 1] = string.format("%.0f", v)
     elseif first == "{" and last == "}" and #segment > 2 then
-      local key = segment:sub(2, -2)
+      local key = (ptr_decodeToken(segment:sub(2, -2)))
       local v = args[key]
       local ref
       if v == nil then ref = "" else ref = tostring(v) end
@@ -1028,9 +1059,9 @@ local function ptr_extractPointerParams(pointer)
     local first = segment:sub(1, 1)
     local last = segment:sub(-1)
     if first == "[" and last == "]" and #segment > 2 then
-      params[#params + 1] = { name = segment:sub(2, -2), kind = "int" }
+      params[#params + 1] = { name = (ptr_decodeToken(segment:sub(2, -2))), kind = "int" }
     elseif first == "{" and last == "}" and #segment > 2 then
-      params[#params + 1] = { name = segment:sub(2, -2), kind = "ref" }
+      params[#params + 1] = { name = (ptr_decodeToken(segment:sub(2, -2))), kind = "ref" }
     end
   end
   return params
@@ -1121,6 +1152,13 @@ local function ptr_canWritePointer(gltf, resolved, sig, omExt)
   if not ptr_isExtrasPointer(resolved) then
     local entry = ptr_resolveObjectModelEntry(gltf, resolved, omExt)
     if not entry or entry.access ~= "rw" or entry.type ~= sig then return false end
+  end
+  -- ObjectModel.adoc: with a static `matrix`, a node's rotation and scale pointers are undefined.
+  do
+    local nIdx, trsTok = resolved:match("^/nodes/(%d+)/(%a+)$")
+    if nIdx and (trsTok == "rotation" or trsTok == "scale") and gltf and ptr_hasStaticMatrix(gltf.nodes and gltf.nodes[tonumber(nIdx) + 1]) then
+      return false
+    end
   end
   local raw = {}
   for tok in resolved:gmatch("[^/]+") do raw[#raw + 1] = tok end

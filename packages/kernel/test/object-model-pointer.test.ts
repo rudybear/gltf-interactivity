@@ -119,14 +119,27 @@ describe("KHR_animation_pointer channels", () => {
 
   it("node translation (VEC3) and slerp for node rotation", () => {
     const fx = fixture({ pointer: "/nodes/1/translation", type: "VEC3", output: [0, 0, 0, 2, 4, 6], comps: 3 });
+    delete fx.gltf.nodes[1].matrix; // TRS node (the fixture's node 1 is a matrix-only node)
     run(fx, 0.5);
     expect(fx.gltf.nodes[1].translation).toEqual([1, 2, 3]);
     const s = Math.SQRT1_2;
     const rot = fixture({ pointer: "/nodes/1/rotation", type: "VEC4", output: [0, 0, 0, 1, 0, 0, s, s], comps: 4 });
+    delete rot.gltf.nodes[1].matrix;
     run(rot, 0.5);
     const q = rot.gltf.nodes[1].rotation as number[];
     expect(Math.hypot(...q)).toBeCloseTo(1, 6); // slerp stays unit length
     expect(q[2]).toBeCloseTo(Math.sin(Math.PI / 8), 5);
+  });
+
+  it("a matrix-only node: translation updates the matrix's last column, rotation / scale channels are skipped", () => {
+    const fx = fixture({ pointer: "/nodes/1/translation", type: "VEC3", output: [0, 0, 0, 2, 4, 6], comps: 3 });
+    run(fx, 0.5);
+    expect(fx.gltf.nodes[1].translation).toBeUndefined();
+    expect((fx.gltf.nodes[1].matrix as number[]).slice(12, 15)).toEqual([1, 2, 3]);
+    const s = Math.SQRT1_2;
+    const rot = fixture({ pointer: "/nodes/1/rotation", type: "VEC4", output: [0, 0, 0, 1, 0, 0, s, s], comps: 4 });
+    expect(run(rot, 0.5)).toEqual([]);
+    expect(rot.gltf.nodes[1].rotation).toBeUndefined();
   });
 
   it("CUBICSPLINE float", () => {

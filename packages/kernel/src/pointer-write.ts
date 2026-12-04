@@ -91,6 +91,15 @@ export function canWritePointer(
       return false;
     }
   }
+  // ObjectModel.adoc: when the node carries a static `matrix`, its rotation and
+  // scale pointers are undefined (translation stays defined and writable).
+  const trs = /^\/nodes\/(\d+)\/(rotation|scale)$/.exec(resolved);
+  if (trs && gltf !== undefined) {
+    const matrix = (gltf as { nodes?: Array<{ matrix?: unknown }> }).nodes?.[Number(trs[1])]?.matrix;
+    if (Array.isArray(matrix) && matrix.length === 16) {
+      return false;
+    }
+  }
   const raw = resolved.split("/").filter(Boolean);
   // Every collection element / container above the target must exist
   // (writing into a missing node, mesh, light, ... is an error, never an

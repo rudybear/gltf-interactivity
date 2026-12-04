@@ -134,7 +134,7 @@ JSON properties), so they resolve whenever the underlying JSON exists, including
 | `/shapes/{}/cylinder/height` / `radiusBottom` / `radiusTop` | float | 2 / 0.5 / 0.5 | yes |
 | `/shapes/{}/plane/sizeX` / `sizeZ` | float | no default (absent = infinite): invalid until present | yes, only when present |
 | `/shapes/{}/sphere/radius` | float | 0.5 | yes |
-| `/shapes.length`, `/files.length`, `/externalAssets.length` | int | absent array: invalid, exactly like the generic `/animations.length` path | read-only |
+| `/shapes.length`, `/files.length`, `/externalAssets.length` | int | absent array: invalid (unchanged by the ObjectModel.adoc rule that `*.length` of an absent 2.0 array such as `/animations.length` is a valid 0) | read-only |
 | `/shapes/{}`, `/files/{}`, `/externalAssets/{}` | ref | valid iff the element exists | read-only |
 | `/externalAssets/{}/file` | ref | `/files/<file>`; invalid when `file` is missing/out of range | read-only |
 | `/nodes/{}/externalAsset` | ref | `/externalAssets/<n>`, or the null ref `""` (valid) when unset | read-only |
@@ -202,8 +202,9 @@ root).
 - The Object Model basics rule ("undefined properties with defaults are defined") does not say
   whether an absent `boundingVolume` object makes its TRS pointers valid; we require the object.
 - Plane `sizeX`/`sizeZ` have no default, so the pointers are invalid until set in the JSON.
-- `*.length` of an absent array: the new arrays follow the existing generic path (invalid), not a
-  special case.
+- `*.length` of an absent array: the generic 2.0 arrays (`/animations.length`, `/skins.length`, ...) are a
+  valid 0 (ObjectModel.adoc: "All pointers named `*.length` return zero if the corresponding array is not
+  defined"); the new 2.1 arrays keep reporting invalid until the 2.1 Object Model says otherwise.
 - Gating scope: only the promoted `visible` / `emissiveStrength` are minVersion-gated; structural
   2.1 pointers are not (a 2.0-only client simply ignores those properties).
 - Value range constraints (e.g. `exclusiveMinimum` of shape sizes) are not enforced on write.

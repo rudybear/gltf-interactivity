@@ -222,3 +222,54 @@ describe("engine.lua objectModelExtensions (instance-scoped extension Object Mod
     expect(() => lua.doStringSync(`ptr_buildOmExtensions({ { template = "/nodes/{}/translation", type = "float3", access = "rw", extension = "X" } })`)).toThrow();
   });
 });
+
+describe("engine.lua ObjectModel.adoc deviations (gltf-cts)", () => {
+  // Runs `body` (Lua source using `rt`) in onStart against `gltf` (Lua table
+  // source) and leaves the results in the global OUT.
+  function run(lua: LuaEngine, gltf: string, body: string) {
+    lua.doStringSync(`
+      OUT = {}
+      local SETUP = function(rt) rt.onStart(function() ${body} end) end
+      CreateEngine(SETUP)({ gltf = ${gltf} }).start()
+    `);
+  }
+  it("`*.length` of an absent array is valid and 0", () => {
+    const lua = freshLua();
+    run(lua, "{ nodes = { { children = { 1.0 } }, {} } }", `
+      for _, p in ipairs({ "/skins.length", "/animations.length", "/cameras.length", "/materials.length", "/meshes.length", "/scenes.length", "/nodes/1/children.length" }) do
+        local r = rt.ptrGet(p, "int")
+        OUT[p] = (r.isValid and r.value == 0) and "ok" or "bad"
+      end
+      OUT.nodes = rt.ptrGet("/nodes.length", "int").value
+      OUT.missing = rt.ptrGet("/nodes/9/children.length", "int").isValid`);
+    expect(lua.doStringSync("return OUT['/skins.length'] .. OUT['/animations.length'] .. OUT['/nodes/1/children.length']")).toBe("okokok");
+    expect(lua.doStringSync("return OUT['/meshes.length'] .. OUT['/scenes.length']")).toBe("okok");
+    expect(lua.doStringSync("return OUT.nodes")).toBe(2);
+    expect(lua.doStringSync("return OUT.missing")).toBe(false);
+  });
+  it("a matrix-only node: translation from the matrix, rotation / scale undefined, translation writable", () => {
+    const lua = freshLua();
+    run(lua, "{ nodes = { { matrix = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 3,4,5,1 } } } }", `
+      local t = rt.ptrGet("/nodes/0/translation", "float3")
+      OUT.t = t.isValid and (t.value[1] .. "," .. t.value[2] .. "," .. t.value[3]) or "invalid"
+      OUT.r = rt.ptrGet("/nodes/0/rotation", "float4").isValid
+      OUT.s = rt.ptrGet("/nodes/0/scale", "float3").isValid
+      OUT.setT = rt.ptrSet("/nodes/0/translation", "float3", { 7.0, 8.0, 9.0 })
+      OUT.setR = rt.ptrSet("/nodes/0/rotation", "float4", { 0.0, 0.0, 0.0, 1.0 })
+      local b = rt.ptrGet("/nodes/0/translation", "float3")
+      OUT.back = b.value[1] .. "," .. b.value[2] .. "," .. b.value[3]`);
+    expect(lua.doStringSync("return OUT.t")).toBe("3.0,4.0,5.0");
+    expect([lua.doStringSync("return OUT.r"), lua.doStringSync("return OUT.s")]).toEqual([false, false]);
+    expect([lua.doStringSync("return OUT.setT"), lua.doStringSync("return OUT.setR")]).toEqual([true, false]);
+    expect(lua.doStringSync("return OUT.back")).toBe("7.0,8.0,9.0");
+  });
+  it("template parameter ids are JSON-pointer escaped", () => {
+    const lua = freshLua();
+    run(lua, "{ nodes = { {}, { translation = { 1.0, 2.0, 3.0 } } } }", `
+      local a = rt.ptrGet("/nodes/[my~1index]/translation", { ["my/index"] = 1.0 }, "float3")
+      local b = rt.ptrGet("/nodes/[a~0b]/translation", { ["a~b"] = 1.0 }, "float3")
+      OUT.a = a.isValid and a.value[3] or -1
+      OUT.b = b.isValid and b.value[3] or -1`);
+    expect([lua.doStringSync("return OUT.a"), lua.doStringSync("return OUT.b")]).toEqual([3, 3]);
+  });
+});

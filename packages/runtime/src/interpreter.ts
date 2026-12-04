@@ -2,6 +2,7 @@
 import type { Scheduler, SchedulerEffects, Value, ValueType } from "@gltfi/kernel";
 export type { Value, ValueType };
 import {
+  getOpSpec,
   applyAnimationAt as kernelApplyAnimationAt,
   applyBinary,
   applyUnary,
@@ -1357,6 +1358,10 @@ function decodePointerToken(token: string) {
   return token.replace(/~1/g, "/").replace(/~0/g, "~");
 }
 
+function nodeHasStaticMatrix(node: any): boolean {
+  return Array.isArray(node?.matrix) && node.matrix.length === 16;
+}
+
 function computeNodeLocalMatrix(node: any): number[] {
   if (Array.isArray(node?.matrix) && node.matrix.length === 16) {
     return node.matrix.map((v: any) => Number(v));
@@ -1457,6 +1462,13 @@ function resolvePointerValue(data: any, pointer: string): { value: any; isValid:
   for (let i = 0; i < tokens.length; i += 1) {
     const token = tokens[i];
     if (current === undefined || current === null) {
+      // ObjectModel.adoc: "All pointers named `*.length` return zero if the
+      // corresponding array is not defined" -- this includes the array of an
+      // extension object the asset does not carry at all
+      // (`/extensions/KHR_lights_punctual/lights.length`).
+      if (token.endsWith(".length") && i >= 2 && tokens[i - 2] === "extensions" && i === tokens.length - 1) {
+        return { value: 0, isValid: true };
+      }
       return { value: undefined, isValid: false };
     }
     if (token.endsWith(".length")) {
@@ -1464,8 +1476,10 @@ function resolvePointerValue(data: any, pointer: string): { value: any; isValid:
       if (base === "weights") {
         return resolveWeightsLength(nodeIndex, meshIndex);
       }
-      if (!(base in current)) {
-        return { value: 0, isValid: false };
+      // An absent array has length zero (ObjectModel.adoc): the pointer is
+      // valid. A present non-array (not an Object Model array) stays invalid.
+      if (!(base in current) || current[base] === undefined) {
+        return { value: 0, isValid: typeof current === "object" && !Array.isArray(current) };
       }
       current = current[base];
       return { value: Array.isArray(current) ? current.length : 0, isValid: Array.isArray(current) };
@@ -1478,6 +1492,17 @@ function resolvePointerValue(data: any, pointer: string): { value: any; isValid:
       return { value: matrix, isValid: true };
     }
     if (token === "[]") {
+      return { value: undefined, isValid: false };
+    }
+    // ObjectModel.adoc: a node with a static `matrix` has no TRS state of its
+    // own. Its `translation` is always defined (the first three values of the
+    // matrix's last column); `rotation` and `scale` are undefined because the
+    // decomposition of a negative-scale matrix is ambiguous.
+    if (nodeIndex !== null && current === data.nodes?.[nodeIndex] && nodeHasStaticMatrix(current)
+      && (token === "translation" || token === "rotation" || token === "scale")) {
+      if (token === "translation") {
+        return { value: [current.matrix[12], current.matrix[13], current.matrix[14]].map(Number), isValid: true };
+      }
       return { value: undefined, isValid: false };
     }
     // glTF Object Model: TRS properties have well-defined defaults when the
@@ -1570,6 +1595,21 @@ function setPointerValue(data: any, pointer: string, value: any): boolean {
     }
     if (token === "matrix" && isLast && nodeIndex !== null) {
       data.nodes[nodeIndex].matrix = value;
+      return true;
+    }
+    // A node with a static `matrix` keeps it as its transform state: writing
+    // its translation updates the matrix's last column, rotation / scale are
+    // undefined pointers (ObjectModel.adoc) and cannot be written.
+    if (isLast && nodeIndex !== null && current === data.nodes?.[nodeIndex] && nodeHasStaticMatrix(current)
+      && (token === "translation" || token === "rotation" || token === "scale")) {
+      if (token !== "translation" || !Array.isArray(value) || value.length !== 3) {
+        return false;
+      }
+      const next = current.matrix.map(Number);
+      next[12] = value[0];
+      next[13] = value[1];
+      next[14] = value[2];
+      current.matrix = next;
       return true;
     }
     const nextToken = tokens[i + 1];
@@ -2189,6 +2229,14 @@ function executeNodeFlow(runtime: RuntimeGraph, nodeId: number, socket: string |
   const op = runtime.graph.declarations[node.declaration]?.op ?? "";
   const stack = new Set<string>();
 
+  // Spec (L5412-L5415): a flow that targets an input flow socket the node does
+  // not have does not activate the node. Event roots are activated by the
+  // runtime itself (socket "in" is internal), every other flow op is checked
+  // against the registry's input flow sockets.
+  if (!isRootEventOp(op) && !acceptsInputFlow(op, node, socket)) {
+    return;
+  }
+
   switch (op) {
     case "event/onStart":
       runFlow(runtime, node, "out");
@@ -2604,11 +2652,14 @@ function executeNodeFlow(runtime: RuntimeGraph, nodeId: number, socket: string |
     case "variable/set": {
       const variables = getConfigValue(node, "variables");
       const indices = Array.isArray(variables) ? variables : [variables ?? 0];
-      for (const index of indices) {
+      // Spec variable/set (L3754-L3760): evaluate ALL input values first,
+      // then assign them, so `a = b, b = a` in one node swaps.
+      const evaluated = indices.map((index) => {
         const resolvedIndex = toIndex(index);
-        const key = String(resolvedIndex);
-        const value = getInput(runtime, nodeId, key, stack);
-        runtime.variables[resolvedIndex] = cloneValue(value);
+        return { resolvedIndex, value: cloneValue(getInput(runtime, nodeId, String(resolvedIndex), stack)) };
+      });
+      for (const { resolvedIndex, value } of evaluated) {
+        runtime.variables[resolvedIndex] = value;
         // Spec variable/set step 2a: setting a variable silently kills any
         // in-flight variable/interpolate targeting it — its done flow never
         // fires. This must only fire from THIS graph-level op, never from
@@ -2648,9 +2699,34 @@ function executeNodeFlow(runtime: RuntimeGraph, nodeId: number, socket: string |
       break;
     }
     default:
-      runFlow(runtime, node, "out");
+      // Event roots (onTick, onSelect, ...) just forward to `out`. An
+      // unsupported operation (op "") never activates its output flows (spec
+      // L339-L346).
+      if (isRootEventOp(op)) {
+        runFlow(runtime, node, "out");
+      }
       break;
   }
+}
+
+function isRootEventOp(op: string): boolean {
+  return op === "event/receive" || (op.startsWith("event/on") && op !== "");
+}
+
+// True when `socket` names an input flow socket of the node's operation.
+function acceptsInputFlow(op: string, node: GraphNode, socket: string): boolean {
+  const spec = getOpSpec(op);
+  if (!spec?.inputFlows) {
+    return false;
+  }
+  if (spec.inputFlows.includes(socket)) {
+    return true;
+  }
+  if (op === "flow/waitAll") {
+    const count = Math.trunc((getConfigValue(node, "inputFlows") as number) ?? 0);
+    return /^(0|[1-9]\d*)$/.test(socket) && Number(socket) < count;
+  }
+  return false;
 }
 
 export function executeFlow(runtime: RuntimeGraph, nodeId: number, socket = "in") {

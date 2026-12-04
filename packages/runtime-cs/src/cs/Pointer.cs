@@ -501,6 +501,9 @@ public static class Pointer
 
     private static string DecodeToken(string token) => token.Replace("~1", "/").Replace("~0", "~");
 
+    private static bool HasStaticMatrix(JsonNode? node)
+        => node is JsonObject o && JsonUtil.ReadNumberArray(o["matrix"]) is { Length: 16 };
+
     private static double[] ComputeLocalMatrix(JsonNode? node)
     {
         if (node is JsonObject obj)
@@ -738,6 +741,12 @@ public static class Pointer
             var token = tokens[i];
             if (current == null)
             {
+                // ObjectModel.adoc: `*.length` of an array that is not defined is 0,
+                // including the array of an extension object the asset lacks.
+                if (token.EndsWith(".length") && i >= 2 && tokens[i - 2] == "extensions" && i == tokens.Count - 1)
+                {
+                    return new PtrResult(0.0, true);
+                }
                 return new PtrResult(null, false);
             }
             if (token.EndsWith(".length"))
@@ -747,9 +756,13 @@ public static class Pointer
                 {
                     return ResolveWeightsLength(gltf, nodeIndex, meshIndex);
                 }
-                if (current is not JsonObject curObj || !curObj.ContainsKey(baseName))
+                if (current is not JsonObject curObj)
                 {
                     return new PtrResult(0.0, false);
+                }
+                if (!curObj.ContainsKey(baseName) || curObj[baseName] == null)
+                {
+                    return new PtrResult(0.0, true);
                 }
                 var next = curObj[baseName];
                 var isArr = next is JsonArray;
@@ -766,6 +779,19 @@ public static class Pointer
             }
             if (token == "[]")
             {
+                return new PtrResult(null, false);
+            }
+
+            // ObjectModel.adoc: a node with a static `matrix` has translation = last
+            // column of the matrix; rotation and scale are undefined.
+            if (nodeIndex != null && nodesTop != null && nodeIndex.Value < nodesTop.Count && ReferenceEquals(current, nodesTop[nodeIndex.Value])
+                && HasStaticMatrix(current) && (token == "translation" || token == "rotation" || token == "scale"))
+            {
+                if (token == "translation")
+                {
+                    var sm = JsonUtil.ReadNumberArray(((JsonObject)current!)["matrix"])!;
+                    return new PtrResult(new double[] { sm[12], sm[13], sm[14] }, true);
+                }
                 return new PtrResult(null, false);
             }
 
@@ -940,6 +966,22 @@ public static class Pointer
             if (token == "matrix" && isLast && nodeIndex != null && nodesTop != null && nodesTop[nodeIndex.Value] is JsonObject matNodeObj)
             {
                 matNodeObj["matrix"] = ToJsonValue(value);
+                return true;
+            }
+            // Static-matrix node: translation writes the matrix's last column,
+            // rotation / scale are undefined pointers (ObjectModel.adoc).
+            if (isLast && nodeIndex != null && nodesTop != null && nodeIndex.Value < nodesTop.Count && ReferenceEquals(current, nodesTop[nodeIndex.Value])
+                && HasStaticMatrix(current) && (token == "translation" || token == "rotation" || token == "scale"))
+            {
+                if (token != "translation" || value is not double[] tv || tv.Length != 3)
+                {
+                    return false;
+                }
+                var nm = JsonUtil.ReadNumberArray(((JsonObject)current!)["matrix"])!;
+                nm[12] = tv[0];
+                nm[13] = tv[1];
+                nm[14] = tv[2];
+                ((JsonObject)current!)["matrix"] = ToJsonValue(nm);
                 return true;
             }
             var nextToken = i + 1 < tokens.Count ? tokens[i + 1] : null;
@@ -1164,7 +1206,7 @@ public static class Pointer
         {
             if (segment.Length > 2 && segment[0] == '[' && segment[^1] == ']')
             {
-                var key = segment[1..^1];
+                var key = DecodeToken(segment[1..^1]);
                 if (args.TryGetValue(key, out var v) && v != null)
                 {
                     outParts.Add(JsLikeStr(v));
@@ -1177,7 +1219,7 @@ public static class Pointer
             }
             if (segment.Length > 2 && segment[0] == '{' && segment[^1] == '}')
             {
-                var key = segment[1..^1];
+                var key = DecodeToken(segment[1..^1]);
                 var raw = args.TryGetValue(key, out var rv) ? rv : null;
                 var refStr = raw?.ToString() ?? "";
                 if (refStr.Length == 0)
@@ -1226,11 +1268,11 @@ public static class Pointer
         {
             if (segment.Length > 2 && segment[0] == '[' && segment[^1] == ']')
             {
-                result.Add(new PtrParam(segment[1..^1], false));
+                result.Add(new PtrParam(DecodeToken(segment[1..^1]), false));
             }
             else if (segment.Length > 2 && segment[0] == '{' && segment[^1] == '}')
             {
-                result.Add(new PtrParam(segment[1..^1], true));
+                result.Add(new PtrParam(DecodeToken(segment[1..^1]), true));
             }
         }
         return result;
@@ -1433,6 +1475,13 @@ public static class Pointer
             {
                 return false;
             }
+        }
+        // ObjectModel.adoc: with a static `matrix`, a node's rotation and scale pointers are undefined.
+        var trsMatch = System.Text.RegularExpressions.Regex.Match(resolved, @"^/nodes/(\d+)/(rotation|scale)$");
+        if (trsMatch.Success && gltf is JsonObject trsRoot && trsRoot["nodes"] is JsonArray trsNodes
+            && int.TryParse(trsMatch.Groups[1].Value, out var trsIdx) && trsIdx < trsNodes.Count && HasStaticMatrix(trsNodes[trsIdx]))
+        {
+            return false;
         }
         var raw = resolved.Split('/', StringSplitOptions.RemoveEmptyEntries);
         for (var k = 1; k < raw.Length; k++)

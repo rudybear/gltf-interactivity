@@ -313,6 +313,11 @@ function getTableKeyString(table: TableConstructorExpression, name: string): Exp
     if (f.type === "TableKeyString" && f.key.name === name) {
       return f.value;
     }
+    // Quoted key `["my/index"] = v`: a pointer template parameter id that is
+    // not a Lua identifier (see emit-lua's pointerCall).
+    if (f.type === "TableKey" && stringLiteralValue(f.key) === name) {
+      return f.value;
+    }
   }
   return undefined;
 }

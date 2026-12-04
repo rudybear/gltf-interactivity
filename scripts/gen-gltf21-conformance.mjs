@@ -361,7 +361,8 @@ function absentLengthGraph() {
     g.checkGet("/shapes.length absent", "/shapes.length", "int", { valid: false });
     g.checkGet("/files.length absent", "/files.length", "int", { valid: false });
     g.checkGet("/externalAssets.length absent", "/externalAssets.length", "int", { valid: false });
-    g.checkGet("/animations.length absent (generic path)", "/animations.length", "int", { valid: false });
+    // ObjectModel.adoc: every `*.length` of an absent core array is valid and 0.
+    g.checkGet("/animations.length absent (generic path)", "/animations.length", "int", { valid: true, value: 0 });
     g.checkGet("/nodes.length present", "/nodes.length", "int", { valid: true, value: 1 });
   });
 }
@@ -1080,6 +1081,105 @@ function pointerAsset(header, graphObj, overrides = {}) {
   return { json: { ...assetJson(header), ...overrides, extensions: { KHR_interactivity: { graphs: [graph], graph: 0 } } }, bin: null, subTests };
 }
 
+// Deviations found by the gltf-cts conformance suite (KHR_interactivity spec +
+// ObjectModel.adoc), plain glTF 2.0 asset: input flow socket names, unsupported
+// operations, `*.length` of absent arrays, static-matrix nodes, escaped
+// template parameter ids and simultaneous variable/set.
+function specDeviationsGraph() {
+  return makeGraph((g) => {
+    const I = (v) => g.lit("int", v);
+    const B = (v) => g.lit("bool", v);
+    // Flows must point forward, so a probe is built AFTER its flow/sequence:
+    // `probe(hit)` receives the hit-flag variable id, creates the target node(s)
+    // and returns the { node, socket } the sequence's branch 0 flows into. The
+    // main chain continues on branch 1, after the probe has run.
+    const probe = (name, build) => {
+      const id = g.variable(`Hit_${name}`, "bool", false);
+      const seq = g.node("flow/sequence");
+      g.push(seq);
+      g.tails = [{ node: seq, socket: "1" }];
+      const setHit = () => g.node("variable/set", { config: { variables: [id] }, values: { [id]: B(true) } });
+      g.nodes[seq].flows ??= {};
+      g.nodes[seq].flows["0"] = build(setHit);
+      return g.out(g.node("variable/get", { config: { variable: id } }));
+    };
+    // 1. unknown / unconnected input flow sockets must not activate the node
+    for (const [name, socket] of [["bogus socket name", "bogus"], ["an output socket name", "out"], ["a numeric socket name", "0"]]) {
+      const hit = probe(`socket ${name}`, (setHit) => ({ node: setHit(), socket }));
+      g.pass(`flow to ${name} does not activate variable/set`, g.not(hit));
+    }
+    {
+      const hit = probe("branch", (setHit) => {
+        const br = g.node("flow/branch", { values: { condition: B(true) } });
+        g.nodes[br].flows = { true: { node: setHit(), socket: "in" } };
+        return { node: br, socket: "reset" };
+      });
+      g.pass("flow to flow/branch input `reset` does not activate it", g.not(hit));
+    }
+    {
+      const hit = probe("ok", (setHit) => ({ node: setHit(), socket: "in" }));
+      g.pass("flow to the real input socket activates the node", hit);
+    }
+    // 2. unsupported operations never activate their output flows
+    {
+      g.decls.push({ op: "EXT_vendor/unknownOp", extension: "EXT_vendor" });
+      const declaration = g.decls.length - 1;
+      const hit = probe("unsupported", (setHit) => {
+        const u = g.nodes.length;
+        g.nodes.push({ declaration });
+        g.nodes[u].flows = { out: { node: setHit(), socket: "in" } };
+        return { node: u, socket: "in" };
+      });
+      g.pass("an unsupported operation never activates its output flow", g.not(hit));
+    }
+    // 3. `*.length` of absent arrays is valid and 0 (ObjectModel.adoc)
+    for (const p of ["/skins.length", "/animations.length", "/cameras.length", "/materials.length", "/meshes.length"]) {
+      g.checkGet(`${p} of an absent array is 0`, p, "int", { valid: true, value: 0 });
+    }
+    g.checkGet("/nodes/[n]/children.length without children is 0", "/nodes/[n]/children.length", "int", { valid: true, value: 0 }, { n: I(0) });
+    g.checkGet("/nodes.length present", "/nodes.length", "int", { valid: true, value: 3 });
+    g.checkGet("/nodes/[n]/children.length of a missing node is invalid", "/nodes/[n]/children.length", "int", { valid: false }, { n: I(9) });
+    // 4. static-matrix node (node 1: translation (3,4,5) in the last column)
+    g.checkGet("matrix-only node translation", "/nodes/[n]/translation", "float3", { valid: true, value: [3, 4, 5] }, { n: I(1) });
+    g.checkGet("matrix-only node rotation is undefined", "/nodes/[n]/rotation", "float4", { valid: false }, { n: I(1) });
+    g.checkGet("matrix-only node scale is undefined", "/nodes/[n]/scale", "float3", { valid: false }, { n: I(1) });
+    g.checkGet("TRS node translation", "/nodes/[n]/translation", "float3", { valid: true, value: [1, 2, 3] }, { n: I(2) });
+    g.checkGet("node without TRS or matrix translation default", "/nodes/[n]/translation", "float3", { valid: true, value: [0, 0, 0] }, { n: I(0) });
+    g.checkSet("set translation of a matrix-only node", "/nodes/[n]/translation", "float3", [7, 8, 9], { params: { n: I(1) }, then: { pointer: "/nodes/[n]/translation", sig: "float3", value: [7, 8, 9] } });
+    g.checkSet("err: set rotation of a matrix-only node", "/nodes/[n]/rotation", "float4", [0, 0, 0, 1], { params: { n: I(1) }, expectErr: true });
+    // 5. template parameter ids are JSON-pointer escaped
+    // The index comes from a variable so compiled runtimes cannot inline it
+    // into the pointer string: the escaped socket id must be looked up at run time.
+    const idxVar = g.variable("escape_index", "int", 2);
+    const idx = () => g.out(g.node("variable/get", { config: { variable: idxVar } }));
+    g.checkGet("[my~1index] resolves the socket my/index", "/nodes/[my~1index]/translation", "float3", { valid: true, value: [1, 2, 3] }, { "my/index": idx() });
+    g.checkGet("[a~0b] resolves the socket a~b", "/nodes/[a~0b]/translation", "float3", { valid: true, value: [1, 2, 3] }, { "a~b": idx() });
+    // 6. variable/set evaluates all inputs before assigning any
+    {
+      const a = g.variable("swap_a", "int", 1);
+      const b = g.variable("swap_b", "int", 2);
+      const c = g.variable("swap_c", "int", 3);
+      const getA = g.node("variable/get", { config: { variable: a } });
+      const getB = g.node("variable/get", { config: { variable: b } });
+      const getC = g.node("variable/get", { config: { variable: c } });
+      g.push(g.node("variable/set", { config: { variables: [a, b, c] }, values: { [a]: g.out(getB), [b]: g.out(getC), [c]: g.out(getA) } }));
+      const eq = (id, v) => g.bin("math/eq", g.out(g.node("variable/get", { config: { variable: id } })), I(v));
+      g.pass("variable/set with several variables rotates a, b, c simultaneously", g.and([eq(a, 2), eq(b, 3), eq(c, 1)]));
+    }
+  });
+}
+
+function specDeviationsAsset() {
+  return pointerAsset({ version: "2.0" }, specDeviationsGraph(), {
+    shapes: undefined,
+    files: undefined,
+    externalAssets: undefined,
+    materials: undefined,
+    scenes: [{ nodes: [0, 1, 2] }],
+    nodes: [{ name: "plain" }, { name: "matrix", matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 3, 4, 5, 1] }, { name: "trs", translation: [1, 2, 3] }]
+  });
+}
+
 const SUITE = [
   { name: "pointers_get", ...pointerAsset(A21, getsGraph()) },
   { name: "pointers_set", ...pointerAsset(A21, setsGraph()) },
@@ -1092,6 +1192,7 @@ const SUITE = [
   { name: "math_inverse_edges", ...pointerAsset({ version: "2.0" }, inverseGraph()) },
   { name: "math_degenerate_inputs", ...pointerAsset({ version: "2.0" }, degenerateGraph()) },
   { name: "flow_default_socket", ...pointerAsset({ version: "2.0" }, flowDefaultGraph()) },
+  { name: "spec_deviations", ...specDeviationsAsset() },
   { name: "om_pointers", ...omPointersAsset({ version: "2.0" }) },
   { name: "om_animation_pointer", ...omAnimationAsset({ version: "2.0" }) }
 ];

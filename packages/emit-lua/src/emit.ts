@@ -1235,7 +1235,9 @@ class Emitter {
       return { pointer, argsObj: null };
     }
     const codes = remainingArgs.map((a) => this.emitExpr(a));
-    const entries = remainingParams.map((p, i) => `${p.name} = ${codes[i]}`);
+    // A template parameter id that is not a plain Lua identifier (`my/index`,
+    // a Lua keyword) needs the quoted-key form.
+    const entries = remainingParams.map((p, i) => `${/^[A-Za-z_][A-Za-z0-9_]*$/.test(p.name) && !LUA_KEYWORDS.has(p.name) ? p.name : `[${luaStringLiteral(p.name)}]`} = ${codes[i]}`);
     return { pointer, argsObj: `{ ${entries.join(", ")} }` };
   }
 

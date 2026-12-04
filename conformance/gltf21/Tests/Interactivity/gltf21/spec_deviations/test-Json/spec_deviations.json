@@ -1,0 +1,229 @@
+{
+  "glbFileName": "spec_deviations.glb",
+  "name": "gltf21/spec_deviations",
+  "tests": [
+    {
+      "name": "gltf21/spec_deviations",
+      "description": "",
+      "entryPoints": [],
+      "subTests": [
+        {
+          "name": "flow to bogus socket name does not activate variable/set",
+          "resultVarId": 1,
+          "successResultVarId": 1,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "flow to an output socket name does not activate variable/set",
+          "resultVarId": 3,
+          "successResultVarId": 3,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "flow to a numeric socket name does not activate variable/set",
+          "resultVarId": 5,
+          "successResultVarId": 5,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "flow to flow/branch input `reset` does not activate it",
+          "resultVarId": 7,
+          "successResultVarId": 7,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "flow to the real input socket activates the node",
+          "resultVarId": 9,
+          "successResultVarId": 9,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "an unsupported operation never activates its output flow",
+          "resultVarId": 11,
+          "successResultVarId": 11,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "/skins.length of an absent array is 0",
+          "resultVarId": 12,
+          "successResultVarId": 12,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "/animations.length of an absent array is 0",
+          "resultVarId": 13,
+          "successResultVarId": 13,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "/cameras.length of an absent array is 0",
+          "resultVarId": 14,
+          "successResultVarId": 14,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "/materials.length of an absent array is 0",
+          "resultVarId": 15,
+          "successResultVarId": 15,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "/meshes.length of an absent array is 0",
+          "resultVarId": 16,
+          "successResultVarId": 16,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "/nodes/[n]/children.length without children is 0",
+          "resultVarId": 17,
+          "successResultVarId": 17,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "/nodes.length present",
+          "resultVarId": 18,
+          "successResultVarId": 18,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "/nodes/[n]/children.length of a missing node is invalid",
+          "resultVarId": 19,
+          "successResultVarId": 19,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "matrix-only node translation",
+          "resultVarId": 20,
+          "successResultVarId": 20,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "matrix-only node rotation is undefined",
+          "resultVarId": 21,
+          "successResultVarId": 21,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "matrix-only node scale is undefined",
+          "resultVarId": 22,
+          "successResultVarId": 22,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "TRS node translation",
+          "resultVarId": 23,
+          "successResultVarId": 23,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "node without TRS or matrix translation default",
+          "resultVarId": 24,
+          "successResultVarId": 24,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "set translation of a matrix-only node",
+          "resultVarId": 26,
+          "successResultVarId": 26,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "err: set rotation of a matrix-only node",
+          "resultVarId": 28,
+          "successResultVarId": 28,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "[my~1index] resolves the socket my/index",
+          "resultVarId": 30,
+          "successResultVarId": 30,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "[a~0b] resolves the socket a~b",
+          "resultVarId": 31,
+          "successResultVarId": 31,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "variable/set with several variables rotates a, b, c simultaneously",
+          "resultVarId": 35,
+          "successResultVarId": 35,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        }
+      ]
+    }
+  ]
+}

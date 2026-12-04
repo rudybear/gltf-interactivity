@@ -396,6 +396,10 @@ static func _decode_token(token: String) -> String:
 	return token.replace("~1", "/").replace("~0", "~")
 
 
+static func _has_static_matrix(node) -> bool:
+	return node is Dictionary and node.get("matrix") is Array and node["matrix"].size() == 16
+
+
 static func _compute_local_matrix(node) -> Array:
 	if node is Dictionary and node.get("matrix") is Array and node["matrix"].size() == 16:
 		var out := []
@@ -810,13 +814,19 @@ static func _resolve_pointer_value(gltf, resolved: String) -> Dictionary:
 	for i in range(tokens.size()):
 		var token = tokens[i]
 		if current == null:
+			# ObjectModel.adoc: `*.length` of an array that is not defined is 0,
+			# including the array of an extension object the asset lacks.
+			if token.ends_with(".length") and i >= 2 and tokens[i - 2] == "extensions" and i == tokens.size() - 1:
+				return {"value": 0, "isValid": true}
 			return {"value": null, "isValid": false}
 		if token.ends_with(".length"):
 			var base = token.substr(0, token.length() - ".length".length())
 			if base == "weights":
 				return _resolve_weights_length(gltf, node_index, mesh_index)
-			if not (current is Dictionary) or not current.has(base):
+			if not (current is Dictionary):
 				return {"value": 0, "isValid": false}
+			if not current.has(base) or current[base] == null:
+				return {"value": 0, "isValid": true}
 			var next_ = current[base]
 			var is_arr = next_ is Array
 			return {"value": next_.size() if is_arr else 0, "isValid": is_arr}
@@ -825,6 +835,14 @@ static func _resolve_pointer_value(gltf, resolved: String) -> Dictionary:
 				return {"value": _compute_local_matrix(nodes_top[node_index] if nodes_top != null else null), "isValid": true}
 			return {"value": _compute_global_matrix(gltf, node_index, {}), "isValid": true}
 		if token == "[]":
+			return {"value": null, "isValid": false}
+
+		# ObjectModel.adoc: a node with a static `matrix` has translation = last
+		# column of the matrix; rotation and scale are undefined.
+		if node_index != null and nodes_top != null and is_same(current, nodes_top[node_index]) and _has_static_matrix(current) \
+				and (token == "translation" or token == "rotation" or token == "scale"):
+			if token == "translation":
+				return {"value": [float(current["matrix"][12]), float(current["matrix"][13]), float(current["matrix"][14])], "isValid": true}
 			return {"value": null, "isValid": false}
 
 		if node_index != null and nodes_top != null and is_same(current, nodes_top[node_index]) and (not (current is Dictionary) or not current.has(token)):
@@ -905,6 +923,20 @@ static func _set_pointer_value(gltf, resolved: String, value) -> bool:
 			return false
 		if token == "matrix" and is_last and node_index != null:
 			gltf["nodes"][node_index]["matrix"] = value
+			return true
+		# Static-matrix node: translation writes the matrix's last column,
+		# rotation / scale are undefined pointers (ObjectModel.adoc).
+		if is_last and node_index != null and nodes_top != null and is_same(current, nodes_top[node_index]) and _has_static_matrix(current) \
+				and (token == "translation" or token == "rotation" or token == "scale"):
+			if token != "translation" or not (value is Array) or value.size() != 3:
+				return false
+			var nxt := []
+			for x in current["matrix"]:
+				nxt.append(float(x))
+			nxt[12] = value[0]
+			nxt[13] = value[1]
+			nxt[14] = value[2]
+			current["matrix"] = nxt
 			return true
 		var next_token = tokens[i + 1] if i + 1 < tokens.size() else null
 		var next_is_index = next_token != null and next_token.is_valid_int()
@@ -1036,12 +1068,12 @@ static func _build_effective_pointer(pointer: String, args: Dictionary):
 	var out := []
 	for segment in pointer.split("/"):
 		if segment.begins_with("[") and segment.ends_with("]") and segment.length() > 2:
-			var key = segment.substr(1, segment.length() - 2)
+			var key = _decode_token(segment.substr(1, segment.length() - 2))
 			var v = args.get(key, 0)
 			out.append(_js_like_str(v) if v != null else "0")
 			continue
 		if segment.begins_with("{") and segment.ends_with("}") and segment.length() > 2:
-			var key2 = segment.substr(1, segment.length() - 2)
+			var key2 = _decode_token(segment.substr(1, segment.length() - 2))
 			var raw = args.get(key2)
 			var ref = "" if raw == null else str(raw)
 			if ref == "":
@@ -1066,9 +1098,9 @@ static func _extract_pointer_params(pointer: String) -> Array:
 	var params := []
 	for segment in pointer.split("/"):
 		if segment.begins_with("[") and segment.ends_with("]") and segment.length() > 2:
-			params.append({"name": segment.substr(1, segment.length() - 2), "kind": "int"})
+			params.append({"name": _decode_token(segment.substr(1, segment.length() - 2)), "kind": "int"})
 		elif segment.begins_with("{") and segment.ends_with("}") and segment.length() > 2:
-			params.append({"name": segment.substr(1, segment.length() - 2), "kind": "ref"})
+			params.append({"name": _decode_token(segment.substr(1, segment.length() - 2)), "kind": "ref"})
 	return params
 
 
@@ -1165,6 +1197,14 @@ static func can_write_pointer(gltf, resolved: String, sig: String, check_table: 
 	if check_table and not is_extras_pointer(resolved):
 		var entry = resolve_object_model_entry(gltf, resolved, om_ext)
 		if entry == null or entry["access"] != "rw" or entry["type"] != sig:
+			return false
+	# ObjectModel.adoc: with a static `matrix`, a node's rotation and scale pointers are undefined.
+	var trs_re := RegEx.create_from_string("^/nodes/(\\d+)/(rotation|scale)$")
+	var trs_m := trs_re.search(resolved)
+	if trs_m != null and gltf is Dictionary and gltf.get("nodes") is Array:
+		var trs_nodes: Array = gltf["nodes"]
+		var trs_i := int(trs_m.get_string(1))
+		if trs_i < trs_nodes.size() and _has_static_matrix(trs_nodes[trs_i]):
 			return false
 	var raw := []
 	for tk in resolved.split("/"):

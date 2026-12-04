@@ -719,12 +719,30 @@ class Importer {
   private raiseVariableSet(nodeId: number): IRStmt {
     const ids = this.configIntArray(nodeId, "variables");
     const stmts: IRStmt[] = [];
-    for (const varId of ids) {
-      const varType = this.variableTypes[varId] ?? "float";
-      const { lets, values } = this.materializeSite(nodeId, [{ key: String(varId), type: varType }]);
-      stmts.push(...lets);
-      stmts.push({ k: "setVar", varId, expr: values[String(varId)] });
+    // Spec variable/set (L3754-L3760): ALL input values are evaluated before
+    // ANY variable is assigned (`a = b, b = a` swaps). Sequential setVar
+    // statements would read an already-assigned variable, so with several
+    // variables every value after the first is captured in a temporary before
+    // the first assignment.
+    const { lets, values } = this.materializeSite(
+      nodeId,
+      ids.map((varId) => ({ key: String(varId), type: this.variableTypes[varId] ?? "float" }))
+    );
+    stmts.push(...lets);
+    const exprs: IRExpr[] = ids.map((varId) => values[String(varId)]);
+    if (ids.length > 1) {
+      for (let i = 1; i < ids.length; i += 1) {
+        if (exprs[i].k === "const" || exprs[i].k === "temp") {
+          continue;
+        }
+        const type = this.variableTypes[ids[i]] ?? "float";
+        const id = this.tempNames.alloc(`t${nodeId}`);
+        stmts.push({ k: "let", temp: id, type, expr: exprs[i] });
+        this.sourceNodeIds[`temp:${id}`] = nodeId;
+        exprs[i] = { k: "temp", id };
+      }
     }
+    ids.forEach((varId, i) => stmts.push({ k: "setVar", varId, expr: exprs[i] }));
     stmts.push(this.continueTo(this.node(nodeId).flows?.out));
     return { k: "seq", stmts };
   }

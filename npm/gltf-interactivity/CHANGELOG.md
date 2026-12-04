@@ -1,4 +1,12 @@
 # Changelog
+
+## 0.5.1 - 2026-12-03
+
+- `@gltfi/ir`: a multi-variable `variable/set` imports with simultaneous semantics (spec l.3754-3760: every input is captured in a temporary before the first assignment) and a run of such assignments exports back to ONE multi-variable `variable/set` node; pointer template parameter ids are decoded (`[my~1index]` is the socket `my/index`) and re-encoded by `formatPointerTemplate`.
+- `@gltfi/kernel`: `parsePointerTemplate` / `resolvePointerTemplate` decode escaped parameter ids, `canWritePointer` rejects `rotation` / `scale` of a matrix-only node, animation playback writes a matrix-only node's translation into its matrix and skips rotation / scale. `@gltfi/verify` resolves escaped ids through `@gltfi/ir`.
+- Runtime fixes in the interpreter and every compiled runtime: see `@gltfi/runtime` 0.3.1 and `@gltfi/runtime-lib` 0.3.1.
+- emit-lua / parse-lua: pointer template argument ids that are not Lua identifiers use the `["id"] = value` form.
+
 - Object Model pointer fixes and KHR_animation_pointer playback for all runtimes (interpreter, TS, Lua, Python, C#, GDScript), see `@gltfi/runtime` 0.3.0; `pnpm gen:om-table` keeps their pointer table in sync with `@gltfi/kernel`.
 
 ## 0.5.0 - 2026-12-01

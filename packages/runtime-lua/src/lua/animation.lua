@@ -295,6 +295,17 @@ local function anim_writePointerChannel(gltf, channel, sampled)
     cur = cur[key]
   end
   local last = tokens[n]
+  -- A node with a static `matrix` has no TRS state of its own (ObjectModel.adoc):
+  -- its translation is the matrix's last column, rotation / scale are undefined.
+  if tokens[1] == "nodes" and n == 3 and type(cur.matrix) == "table" and #cur.matrix == 16
+      and (last == "translation" or last == "rotation" or last == "scale") then
+    if last ~= "translation" or type(value) ~= "table" then return nil end
+    local m = {}
+    for k = 1, 16 do m[k] = cur.matrix[k] + 0.0 end
+    m[13], m[14], m[15] = value[1], value[2], value[3]
+    cur.matrix = m
+    return value
+  end
   cur[last:match("^%d+$") and tonumber(last) + 1 or last] = value
   return value
 end
@@ -499,19 +510,33 @@ function anim_applyAnimationAt(host, animationIndex, requested, onChannelWrite)
     local node = channel.ptype == nil and nodes[channel.node + 1] or nil
     if channel.ptype ~= nil then
       local written = anim_writePointerChannel(host.gltf, channel, anim_sampleChannel(channel, t))
-      if onChannelWrite then onChannelWrite(channel.pointer, written) end
-      wroteAny = true
+      if written ~= nil then
+        if onChannelWrite then onChannelWrite(channel.pointer, written) end
+        wroteAny = true
+      end
     elseif node then
       local sampled = anim_sampleChannel(channel, t)
       if channel.path == "visible" then
         local visible = (sampled[1] or 0) ~= 0
         node.visible = visible
         if onChannelWrite then onChannelWrite(channel.pointer, visible) end
+        wroteAny = true
+      elseif type(node.matrix) == "table" and #node.matrix == 16
+          and (channel.path == "translation" or channel.path == "rotation" or channel.path == "scale") then
+        -- Static-matrix node (ObjectModel.adoc): only the translation is defined.
+        if channel.path == "translation" then
+          local m = {}
+          for k = 1, 16 do m[k] = node.matrix[k] + 0.0 end
+          m[13], m[14], m[15] = sampled[1], sampled[2], sampled[3]
+          node.matrix = m
+          if onChannelWrite then onChannelWrite(channel.pointer, sampled) end
+          wroteAny = true
+        end
       else
         node[channel.path] = sampled
         if onChannelWrite then onChannelWrite(channel.pointer, sampled) end
+        wroteAny = true
       end
-      wroteAny = true
     end
   end
   return { t = t, wroteAny = wroteAny, skippedChannels = plan.skipped }

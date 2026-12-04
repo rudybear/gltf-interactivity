@@ -457,3 +457,57 @@ describe("createEngine objectModelExtensions (instance-scoped extension Object M
     expect((without.out.gainRead as { isValid: boolean }).isValid).toBe(false);
   });
 });
+
+// Spec deviations found by the gltf-cts conformance suite (same rules as
+// packages/runtime/test/spec-deviations.test.ts, for the compiled engine).
+describe("createEngine Object Model deviations", () => {
+  function read(gltf: unknown, pointer: string, type: "int" | "float3", args?: Record<string, unknown>) {
+    let out: { value: unknown; isValid: boolean } | undefined;
+    const factory = createEngine((rt) => {
+      rt.onStart(() => {
+        out = args ? rt.ptrGet(pointer, args, type) : rt.ptrGet(pointer, type);
+      });
+    });
+    factory({ gltf }).start();
+    return out;
+  }
+
+  it("`*.length` of an absent array is valid and 0", () => {
+    const gltf = { nodes: [{ children: [1] }, {}] };
+    for (const pointer of ["/skins.length", "/animations.length", "/cameras.length", "/materials.length", "/meshes.length", "/scenes.length", "/nodes/1/children.length"]) {
+      expect(read(gltf, pointer, "int")).toEqual({ value: 0, isValid: true });
+    }
+    expect(read(gltf, "/nodes.length", "int")).toEqual({ value: 2, isValid: true });
+    expect(read(gltf, "/nodes/9/children.length", "int")?.isValid).toBe(false);
+  });
+
+  it("a matrix-only node reads translation from the matrix; rotation and scale are undefined", () => {
+    const matrix = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 3, 4, 5, 1];
+    const gltf = { nodes: [{ matrix }] };
+    expect(read(gltf, "/nodes/0/translation", "float3")).toEqual({ value: [3, 4, 5], isValid: true });
+    expect(read(gltf, "/nodes/0/rotation", "float3")?.isValid).toBe(false);
+    expect(read(gltf, "/nodes/0/scale", "float3")?.isValid).toBe(false);
+    expect(read({ nodes: [{}] }, "/nodes/0/translation", "float3")).toEqual({ value: [0, 0, 0], isValid: true });
+  });
+
+  it("writing translation of a matrix-only node updates the matrix; rotation / scale writes fail", () => {
+    const matrix = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 3, 4, 5, 1];
+    let result: unknown;
+    const factory = createEngine((rt) => {
+      rt.onStart(() => {
+        const t = rt.ptrSet("/nodes/0/translation", "float3", [7, 8, 9]);
+        const r = rt.ptrSet("/nodes/0/rotation", "float4", [0, 0, 0, 1]);
+        const s = rt.ptrSet("/nodes/0/scale", "float3", [1, 1, 1]);
+        result = { t, r, s, back: rt.ptrGet("/nodes/0/translation", "float3") };
+      });
+    });
+    factory({ gltf: { nodes: [{ matrix }] } }).start();
+    expect(result).toEqual({ t: true, r: false, s: false, back: { value: [7, 8, 9], isValid: true } });
+  });
+
+  it("template parameter ids are JSON-pointer escaped (~1 = /, ~0 = ~)", () => {
+    const gltf = { nodes: [{}, { translation: [1, 2, 3] }] };
+    expect(read(gltf, "/nodes/[my~1index]/translation", "float3", { "my/index": 1 })).toEqual({ value: [1, 2, 3], isValid: true });
+    expect(read(gltf, "/nodes/[a~0b]/translation", "float3", { "a~b": 1 })).toEqual({ value: [1, 2, 3], isValid: true });
+  });
+});

@@ -393,7 +393,22 @@ function writePointerChannel(gltf: any, channel: ChannelPlan, sampled: number[])
     cur[token] = cur[token] ?? {};
     cur = cur[token];
   }
-  cur[tokens[tokens.length - 1]] = value;
+  const last = tokens[tokens.length - 1];
+  // A node with a static `matrix` has no TRS state of its own (ObjectModel.adoc):
+  // its translation is the matrix's last column, rotation / scale are undefined.
+  if (tokens[0] === "nodes" && tokens.length === 3 && Array.isArray(cur.matrix) && cur.matrix.length === 16
+    && (last === "translation" || last === "rotation" || last === "scale")) {
+    if (last !== "translation" || !Array.isArray(value)) {
+      return null;
+    }
+    const matrix = cur.matrix.map(Number);
+    matrix[12] = value[0];
+    matrix[13] = value[1];
+    matrix[14] = value[2];
+    cur.matrix = matrix;
+    return value;
+  }
+  cur[last] = value;
   return value;
 }
 
@@ -603,6 +618,20 @@ export function applyAnimationAt(
       const visible = (sampled[0] ?? 0) !== 0;
       node.visible = visible;
       onChannelWrite?.(channel.pointer, visible);
+      wroteAny = true;
+      continue;
+    }
+    if (Array.isArray(node.matrix) && node.matrix.length === 16 && (channel.path === "translation" || channel.path === "rotation" || channel.path === "scale")) {
+      // Static-matrix node (ObjectModel.adoc): only the translation is defined.
+      if (channel.path !== "translation") {
+        continue;
+      }
+      const matrix = node.matrix.map(Number);
+      matrix[12] = sampled[0];
+      matrix[13] = sampled[1];
+      matrix[14] = sampled[2];
+      node.matrix = matrix;
+      onChannelWrite?.(channel.pointer, sampled);
       wroteAny = true;
       continue;
     }

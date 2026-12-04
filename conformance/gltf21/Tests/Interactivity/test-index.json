@@ -77,6 +77,13 @@
     }
   },
   {
+    "name": "gltf21/spec_deviations",
+    "variants": {
+      "glTF-Binary": "spec_deviations.glb",
+      "test-Json": "spec_deviations.json"
+    }
+  },
+  {
     "name": "gltf21/om_pointers",
     "variants": {
       "glTF-Binary": "om_pointers.glb",

@@ -524,6 +524,22 @@ public static class Animation
             }
             cur = child;
         }
+        // A node with a static `matrix` has no TRS state of its own (ObjectModel.adoc):
+        // its translation is the matrix's last column, rotation / scale are undefined.
+        if (cur is JsonObject matObj && tokens.Length == 3 && tokens[0] == "nodes"
+            && (tokens[^1] == "translation" || tokens[^1] == "rotation" || tokens[^1] == "scale")
+            && JsonUtil.ReadNumberArray(matObj["matrix"]) is { Length: 16 } mat)
+        {
+            if (tokens[^1] != "translation" || sampled.Length < 3)
+            {
+                return null;
+            }
+            mat[12] = sampled[0];
+            mat[13] = sampled[1];
+            mat[14] = sampled[2];
+            matObj["matrix"] = JsonUtil.ToArray(mat);
+            return value;
+        }
         if (cur is JsonObject lastObj)
         {
             lastObj[tokens[^1]] = Node();
@@ -802,6 +818,21 @@ public static class Animation
                 node["visible"] = visible;
                 onChannelWrite?.Invoke(channel.Pointer, visible);
                 wroteAny = true;
+                continue;
+            }
+            if ((channel.Path == "translation" || channel.Path == "rotation" || channel.Path == "scale")
+                && JsonUtil.ReadNumberArray(node["matrix"]) is { Length: 16 } nodeMat)
+            {
+                // Static-matrix node (ObjectModel.adoc): only the translation is defined.
+                if (channel.Path == "translation" && sampled.Length >= 3)
+                {
+                    nodeMat[12] = sampled[0];
+                    nodeMat[13] = sampled[1];
+                    nodeMat[14] = sampled[2];
+                    node["matrix"] = JsonUtil.ToArray(nodeMat);
+                    onChannelWrite?.Invoke(channel.Pointer, sampled);
+                    wroteAny = true;
+                }
                 continue;
             }
             node[channel.Path] = JsonUtil.ToArray(sampled);

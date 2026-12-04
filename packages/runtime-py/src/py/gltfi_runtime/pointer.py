@@ -349,6 +349,10 @@ def _decode_token(token: str) -> str:
     return token.replace("~1", "/").replace("~0", "~")
 
 
+def _has_static_matrix(node) -> bool:
+    return isinstance(node, dict) and isinstance(node.get("matrix"), list) and len(node["matrix"]) == 16
+
+
 def _compute_local_matrix(node) -> list:
     if isinstance(node, dict) and isinstance(node.get("matrix"), list) and len(node["matrix"]) == 16:
         return [float(x) for x in node["matrix"]]
@@ -513,13 +517,19 @@ def _resolve_pointer_value(gltf, resolved: str) -> dict:
     meshes_top = (gltf or {}).get("meshes") if isinstance(gltf, dict) else None
     for i, token in enumerate(tokens):
         if current is None:
+            # ObjectModel.adoc: `*.length` of an array that is not defined is 0,
+            # including the array of an extension object the asset lacks.
+            if token.endswith(".length") and i >= 2 and tokens[i - 2] == "extensions" and i == len(tokens) - 1:
+                return {"value": 0, "isValid": True}
             return {"value": None, "isValid": False}
         if token.endswith(".length"):
             base = token[: -len(".length")]
             if base == "weights":
                 return _resolve_weights_length(gltf, node_index, mesh_index)
-            if not isinstance(current, dict) or base not in current:
+            if not isinstance(current, dict):
                 return {"value": 0, "isValid": False}
+            if base not in current or current[base] is None:
+                return {"value": 0, "isValid": True}
             next_ = current[base]
             is_arr = isinstance(next_, list)
             return {"value": len(next_) if is_arr else 0, "isValid": is_arr}
@@ -528,6 +538,14 @@ def _resolve_pointer_value(gltf, resolved: str) -> dict:
                 return {"value": _compute_local_matrix(nodes_top[node_index] if nodes_top else None), "isValid": True}
             return {"value": _compute_global_matrix(gltf, node_index, {}), "isValid": True}
         if token == "[]":
+            return {"value": None, "isValid": False}
+
+        # ObjectModel.adoc: a node with a static `matrix` has translation = last
+        # column of the matrix; rotation and scale are undefined.
+        if node_index is not None and nodes_top is not None and current is nodes_top[node_index] and _has_static_matrix(current) \
+                and token in ("translation", "rotation", "scale"):
+            if token == "translation":
+                return {"value": [float(current["matrix"][12]), float(current["matrix"][13]), float(current["matrix"][14])], "isValid": True}
             return {"value": None, "isValid": False}
 
         if node_index is not None and nodes_top is not None and current is nodes_top[node_index] and (not isinstance(current, dict) or token not in current):
@@ -601,6 +619,16 @@ def _set_pointer_value(gltf, resolved: str, value) -> bool:
             return False
         if token == "matrix" and is_last and node_index is not None:
             gltf["nodes"][node_index]["matrix"] = value
+            return True
+        # Static-matrix node: translation writes the matrix's last column,
+        # rotation / scale are undefined pointers (ObjectModel.adoc).
+        if is_last and node_index is not None and nodes_top is not None and current is nodes_top[node_index] \
+                and _has_static_matrix(current) and token in ("translation", "rotation", "scale"):
+            if token != "translation" or not isinstance(value, list) or len(value) != 3:
+                return False
+            nxt = [float(x) for x in current["matrix"]]
+            nxt[12], nxt[13], nxt[14] = value[0], value[1], value[2]
+            current["matrix"] = nxt
             return True
         next_token = tokens[i + 1] if i + 1 < len(tokens) else None
         next_is_index = next_token is not None and next_token.lstrip("-").isdigit()
@@ -725,12 +753,12 @@ def _build_effective_pointer(pointer: str, args: dict):
     out = []
     for segment in pointer.split("/"):
         if segment.startswith("[") and segment.endswith("]") and len(segment) > 2:
-            key = segment[1:-1]
+            key = _decode_token(segment[1:-1])
             v = args.get(key, 0)
             out.append(_js_like_str(v) if v is not None else "0")
             continue
         if segment.startswith("{") and segment.endswith("}") and len(segment) > 2:
-            key = segment[1:-1]
+            key = _decode_token(segment[1:-1])
             raw = args.get(key)
             ref = "" if raw is None else str(raw)
             if not ref:
@@ -755,9 +783,9 @@ def _extract_pointer_params(pointer: str) -> list:
     params = []
     for segment in pointer.split("/"):
         if segment.startswith("[") and segment.endswith("]") and len(segment) > 2:
-            params.append({"name": segment[1:-1], "kind": "int"})
+            params.append({"name": _decode_token(segment[1:-1]), "kind": "int"})
         elif segment.startswith("{") and segment.endswith("}") and len(segment) > 2:
-            params.append({"name": segment[1:-1], "kind": "ref"})
+            params.append({"name": _decode_token(segment[1:-1]), "kind": "ref"})
     return params
 
 
@@ -839,6 +867,13 @@ def _can_write_pointer(gltf, resolved: str, signature: str, ext=None) -> bool:
     if gltf is not None and not is_extras_pointer(resolved):
         entry = resolve_object_model_entry(gltf, resolved, ext)
         if entry is None or entry["access"] != "rw" or entry["type"] != signature:
+            return False
+    # ObjectModel.adoc: with a static `matrix`, a node's rotation and scale pointers are undefined.
+    m_trs = re.match(r"^/nodes/(\d+)/(rotation|scale)$", resolved)
+    if m_trs and isinstance(gltf, dict):
+        nodes = gltf.get("nodes")
+        i_node = int(m_trs.group(1))
+        if isinstance(nodes, list) and i_node < len(nodes) and _has_static_matrix(nodes[i_node]):
             return False
     raw = [x for x in resolved.split("/") if x]
     for k in range(1, len(raw)):

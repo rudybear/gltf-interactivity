@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.1 - 2026-12-03
+
+Spec deviations found by gltf-cts (`KNOWN_INTERPRETER_DEVIATIONS`):
+
+- A flow that targets an input flow socket the node does not have no longer activates the node (KHR_interactivity l.5412-5415): `executeFlow` checks the socket against the operation's input flow sockets (`flow/waitAll`: `reset` and `0..inputFlows-1`). An unsupported operation (unknown op, or a known name under another extension) never activates its output flows (l.339-346; it used to run `out`).
+- `*.length` pointers of an array the asset does not have (`/skins.length`, `/animations.length`, `/nodes/{}/children.length`, an absent extension's `lights.length`, ...) are valid and 0 (ObjectModel.adoc l.260); a missing parent element stays invalid. The glTF 2.1 arrays (`/shapes.length`, `/files.length`, `/externalAssets.length`) still report invalid when absent.
+- A node that only has `matrix`: `/nodes/{}/translation` is the matrix's last column (ObjectModel.adoc l.198-205); `/rotation` and `/scale` are undefined (invalid): the spec calls them undefined because the decomposition of a negative-scale matrix is ambiguous. Writing translation updates the matrix's last column (pointer/set, pointer/interpolate, animation channels); writing rotation or scale takes `err` (animation channels skip them).
+- Pointer template parameter ids are JSON-pointer escaped (`~1` = `/`, `~0` = `~`): `[my~1index]` reads the input socket `my/index`. `@gltfi/kernel` `parsePointerTemplate` / `resolvePointerTemplate` decode the ids (new `decodePointerTemplateName`).
+- `variable/set` with several variables evaluates ALL input values before assigning any (l.3754-3760): a swap `a = b, b = a` in one node works.
+- Cross-runtime regression suite: `gltf21/spec_deviations` (interpreter, compiled TS/Lua/Python/C#/GDScript, round trips) plus unit tests in `packages/runtime/test/spec-deviations.test.ts`.
+
+
 ## 0.3.0 - 2026-12-01
 
 - New browser-safe, zero-dependency subpath `@gltfi/runtime/gltf`: glTF 2.1 container (GLB v2/v3 `parseContainer`/`writeContainer`, `getBufferBytes`, `getChunkBytes`, `bufferChunkIndex`), version helpers (`minVersionAtLeast`, ...), `downlevelTo20`, `convertGlbV3ToV2`, `findQuantizedAttributes`, `findSparseIndexedAttributes`, `validateGltf21`, `resolveJsonPointer` and their types.

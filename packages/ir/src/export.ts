@@ -511,9 +511,36 @@ class Exporter {
       return null;
     }
     const head = items[idx];
-    const rest = items.slice(idx + 1);
+    let rest = items.slice(idx + 1);
+    let simultaneous: Array<{ varId: number; expr: IRExpr }> | null = null;
 
-    const { entry, openSocket } = this.buildStmtHead(head, scope);
+    // Simultaneous variable/set (spec L3754-L3760): `let t = e; a = x; b = t`
+    // (temporaries captured BEFORE the first assignment, which is how
+    // importGraph and the emitters spell a multi-variable variable/set) exports
+    // back as ONE multi-variable `variable/set` node — separate single-variable
+    // nodes would re-evaluate `e` after `a` was assigned.
+    if (head.k === "setVar" && idx > 0) {
+      const lets = new Set<string>();
+      for (let i = 0; i < idx; i += 1) {
+        lets.add((items[i] as Extract<IRStmt, { k: "let" }>).temp);
+      }
+      const run: Array<Extract<IRStmt, { k: "setVar" }>> = [head];
+      let taken = 0;
+      while (taken < rest.length) {
+        const next = rest[taken];
+        if (next.k !== "setVar" || run.some((r) => r.varId === next.varId) || !(next.expr.k === "temp" ? lets.has(next.expr.id) : next.expr.k === "const")) {
+          break;
+        }
+        run.push(next);
+        taken += 1;
+      }
+      if (run.length > 1 && run.slice(1).some((r) => r.expr.k === "temp")) {
+        simultaneous = run.map((r) => ({ varId: r.varId, expr: r.expr }));
+        rest = rest.slice(taken);
+      }
+    }
+
+    const { entry, openSocket } = simultaneous ? this.buildSetVars(simultaneous, scope) : this.buildStmtHead(head, scope);
     const restEntry = this.buildStmtList(rest, scope);
     if (!restEntry) {
       return entry;
@@ -530,6 +557,14 @@ class Exporter {
     this.nodes.get(seqId)!.flows["0"] = entry;
     this.nodes.get(seqId)!.flows["1"] = restEntry;
     return { node: seqId, socket: "in" };
+  }
+
+  private buildSetVars(assigns: Array<{ varId: number; expr: IRExpr }>, scope: SiteScope): { entry: NodeRef; openSocket: { node: number; socket: string } } {
+    const id = this.allocNode("variable/set", { variables: this.cfgIntArray(assigns.map((a) => a.varId)) });
+    for (const a of assigns) {
+      this.nodes.get(id)!.values[String(a.varId)] = this.buildValueRef(a.expr, scope);
+    }
+    return { entry: { node: id, socket: "in" }, openSocket: { node: id, socket: "out" } };
   }
 
   // Builds one flow-producing statement's own node structure (including all
