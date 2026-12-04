@@ -211,3 +211,22 @@ describe("glTF buffer sources", () => {
     expect(gltf.nodes[0].translation).toEqual([2, 2, 2]);
   });
 });
+
+describe("KHR_texture_transform on extension textureInfos (ObjectModel.adoc l.295)", () => {
+  const slots = [
+    "KHR_materials_diffuse_transmission/diffuseTransmissionTexture",
+    "KHR_materials_diffuse_transmission/diffuseTransmissionColorTexture",
+    "KHR_materials_retroreflection/retroreflectionTexture"
+  ];
+  const fields: Array<[string, "float" | "float2"]> = [["offset", "float2"], ["rotation", "float"], ["scale", "float2"]];
+  for (const slot of slots) {
+    for (const [field, type] of fields) {
+      it(`/materials/0/extensions/${slot}/extensions/KHR_texture_transform/${field} is a ${type} rw row`, () => {
+        const pointer = `/materials/0/extensions/${slot}/extensions/KHR_texture_transform/${field}`;
+        const g = { materials: [{}] };
+        expect(canWritePointer(pointer, type, () => ({ value: type === "float" ? 0 : [0, 0], isValid: true }), g), pointer).toBe(true);
+        expect(canWritePointer(pointer, type === "float" ? "float2" : "float", () => ({ value: 0, isValid: true }), g), pointer).toBe(false);
+      });
+    }
+  }
+});

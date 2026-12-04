@@ -31,6 +31,8 @@ export type OmEntry = { shape: string; type: OmType; access: OmAccess; extension
 export type OmExtensionRow = { template: string; type: OmType; access: OmAccess; extension?: string };
 
 // Shapes use `#` for every `{}` / `[]` template segment.
+// ObjectModel.adoc applies KHR_texture_transform to every textureInfo (l.295); the diffuse_transmission and retroreflection
+// textureInfos are declared by their extension READMEs only, their factors are not Object Model pointers.
 const TEXTURE_SLOTS: string[] = [
   "/materials/#/emissiveTexture",
   "/materials/#/normalTexture",
@@ -41,8 +43,11 @@ const TEXTURE_SLOTS: string[] = [
   "/materials/#/extensions/KHR_materials_clearcoat/clearcoatNormalTexture",
   "/materials/#/extensions/KHR_materials_clearcoat/clearcoatRoughnessTexture",
   "/materials/#/extensions/KHR_materials_clearcoat/clearcoatTexture",
+  "/materials/#/extensions/KHR_materials_diffuse_transmission/diffuseTransmissionColorTexture",
+  "/materials/#/extensions/KHR_materials_diffuse_transmission/diffuseTransmissionTexture",
   "/materials/#/extensions/KHR_materials_iridescence/iridescenceTexture",
   "/materials/#/extensions/KHR_materials_iridescence/iridescenceThicknessTexture",
+  "/materials/#/extensions/KHR_materials_retroreflection/retroreflectionTexture",
   "/materials/#/extensions/KHR_materials_sheen/sheenColorTexture",
   "/materials/#/extensions/KHR_materials_sheen/sheenRoughnessTexture",
   "/materials/#/extensions/KHR_materials_specular/specularColorTexture",
