@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3 - 2026-12-04
+
+- `pointer/interpolate` slerped any pointer whose path ends in `/rotation`, including the FLOAT `KHR_texture_transform/rotation`, so it never followed the linear W->V line. Slerp now applies only to a float4 quaternion rotation; a float rotation interpolates linearly. Same fix in every compiled engine (TS, Lua, Python, C#, GDScript). Found by gltf-cts.
+
 ## 0.3.2 - 2026-12-04
 
 - Object Model: `KHR_texture_transform` `offset` / `rotation` / `scale` pointers of the textureInfos that only an extension README declares: `/materials/{}/extensions/KHR_materials_diffuse_transmission/{diffuseTransmissionTexture,diffuseTransmissionColorTexture}/extensions/KHR_texture_transform/*` and `/materials/{}/extensions/KHR_materials_retroreflection/retroreflectionTexture/extensions/KHR_texture_transform/*` (ObjectModel.adoc l.295 applies the extension to every textureInfo). They were read-only-invalid / `err` before. Found by gltf-cts. The factor properties of those two extensions are not Object Model pointers (ObjectModel.adoc does not list them). `@gltfi/kernel` table, regenerated into the Lua/Python/C#/GDScript runtimes.

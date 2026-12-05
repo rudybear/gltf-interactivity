@@ -772,7 +772,7 @@ public sealed class Engine
             EndValue = target,
             P1 = new[] { p10, p1.Length > 1 ? p1[1] : 0 },
             P2 = new[] { p20, p2.Length > 1 ? p2[1] : 0 },
-            IsQuaternion = resolved.EndsWith("/rotation"),
+            IsQuaternion = prep.Value.StartValue.Length == 4 && target.Length == 4 && resolved.EndsWith("/rotation"),
             DoneCont = done
         });
         return true;

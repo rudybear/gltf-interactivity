@@ -545,7 +545,7 @@ class Engine:
             "endValue": target,
             "p1": [p10, p1[1] if len(p1) > 1 else 0],
             "p2": [p20, p2[1] if len(p2) > 1 else 0],
-            "isQuaternion": prep["resolved"].endswith("/rotation"),
+            "isQuaternion": len(prep["startValue"]) == 4 and len(target) == 4 and prep["resolved"].endswith("/rotation"),
             "doneCont": done,
         })
         return {"ok": True}

@@ -1977,7 +1977,7 @@ function handlePointerInterpolate(runtime: RuntimeGraph, nodeId: number, stack: 
     endValue: target,
     p1: [p1[0] ?? 0, p1[1] ?? 0],
     p2: [p2[0] ?? 0, p2[1] ?? 0],
-    isQuaternion: /\/rotation$/.test(resolved),
+    isQuaternion: startValue.length === 4 && target.length === 4 && /\/rotation$/.test(resolved),
     doneCont: flowCont(runtime, node.flows?.done)
   });
   return true;

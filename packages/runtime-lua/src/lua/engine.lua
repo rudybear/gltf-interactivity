@@ -543,7 +543,7 @@ function CreateEngine(setup)
         endValue = target,
         p1 = { p1[1] or 0, p1[2] or 0 },
         p2 = { p2[1] or 0, p2[2] or 0 },
-        isQuaternion = prep.resolved:match("/rotation$") ~= nil,
+        isQuaternion = #prep.startValue == 4 and #target == 4 and prep.resolved:match("/rotation$") ~= nil,
         doneCont = done
       })
       return { ok = true }

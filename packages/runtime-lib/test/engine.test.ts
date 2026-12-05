@@ -510,4 +510,20 @@ describe("createEngine Object Model deviations", () => {
     expect(read(gltf, "/nodes/[my~1index]/translation", "float3", { "my/index": 1 })).toEqual({ value: [1, 2, 3], isValid: true });
     expect(read(gltf, "/nodes/[a~0b]/translation", "float3", { "a~b": 1 })).toEqual({ value: [1, 2, 3], isValid: true });
   });
+
+  it("ptrInterp on a float KHR_texture_transform rotation is linear (0 -> 1 is 0.5 at t=0.5), not slerped", () => {
+    const writes: Array<{ pointer: string; value: unknown }> = [];
+    const ptr = "/materials/0/pbrMetallicRoughness/baseColorTexture/extensions/KHR_texture_transform/rotation";
+    const factory = createEngine((rt) => {
+      rt.onStart(() => {
+        rt.ptrInterp(ptr, "float", 1, 1, [0, 0], [1, 1], () => {});
+      });
+    });
+    const gltf = { materials: [{ pbrMetallicRoughness: { baseColorTexture: { index: 0, extensions: { KHR_texture_transform: { rotation: 0 } } } } }] };
+    const engine = factory({ gltf, onPointerSet: (pointer, value) => writes.push({ pointer, value }) });
+    engine.start();
+    engine.advance(0.5);
+    const v = writes[writes.length - 1].value as number | number[];
+    expect(Array.isArray(v) ? v[0] : v).toBeCloseTo(0.5, 6);
+  });
 });

@@ -709,7 +709,7 @@ func ptr_interp(pointer: String, args_or_type, type_or_value, value_or_duration 
 		"endValue": target,
 		"p1": [p10, p1[1] if p1.size() > 1 else 0.0],
 		"p2": [p20, p2[1] if p2.size() > 1 else 0.0],
-		"isQuaternion": (prep["resolved"] as String).ends_with("/rotation"),
+		"isQuaternion": prep["startValue"].size() == 4 and target.size() == 4 and (prep["resolved"] as String).ends_with("/rotation"),
 		"doneCont": done if done.is_valid() else null,
 	})
 	return {"ok": true}

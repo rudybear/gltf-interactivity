@@ -884,7 +884,7 @@ export function createEngine(setup: (rt: EngineBuilder) => void): EngineFactory 
           endValue: target,
           p1: [p1[0] ?? 0, p1[1] ?? 0],
           p2: [p2[0] ?? 0, p2[1] ?? 0],
-          isQuaternion: /\/rotation$/.test(prep.resolved),
+          isQuaternion: prep.startValue.length === 4 && target.length === 4 && /\/rotation$/.test(prep.resolved),
           doneCont: done
         });
         return { ok: true };
