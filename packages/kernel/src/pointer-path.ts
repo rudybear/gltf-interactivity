@@ -27,6 +27,8 @@
 // glTF-Test-Assets-Interactivity-derived tooling does — extracting a
 // fixed list here would be inventing one, not extracting one.
 
+import { memoizeByString, type StringMemo } from "./pointer-memo.js";
+
 // Square brackets denote integer template parameters, curly brackets denote
 // reference template parameters (KHR_interactivity JSON Pointer Templates,
 // spec §3.3.3.1).
@@ -55,6 +57,13 @@ export function parsePointerTemplate(pointer: string): PointerTemplateParam[] {
   }
   return params;
 }
+
+// Memoized parsePointerTemplate for hot paths: the parameter list is a pure
+// function of the template text (see pointer-memo.ts). The returned array and
+// its entries are frozen and shared -- callers must only read them.
+export const pointerTemplateParams: StringMemo<readonly Readonly<PointerTemplateParam>[]> = memoizeByString(
+  (pointer: string): readonly Readonly<PointerTemplateParam>[] => Object.freeze(parsePointerTemplate(pointer).map((p) => Object.freeze(p)))
+);
 
 // Substitutes evaluated template parameters into a pointer template,
 // producing the concrete, resolved pointer string a `SceneAdapter.

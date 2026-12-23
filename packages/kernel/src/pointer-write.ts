@@ -8,7 +8,8 @@
 // Object Model type of the resolved property does not match the type T, or if
 // the property is not mutable, activate the `err` output flow".
 // Environment-neutral (no node/DOM imports).
-import { core21PointerInfo } from "./object-model-21.js";
+import { core21PointerInfo, type Core21PointerInfo } from "./object-model-21.js";
+import { memoizeByString, pointerTokens } from "./pointer-memo.js";
 import { isExtrasPointer, resolveObjectModelEntry } from "./object-model-table.js";
 import type { ObjectModelRegistry, OmEntry } from "./object-model-table.js";
 
@@ -18,16 +19,21 @@ import type { ObjectModelRegistry, OmEntry } from "./object-model-table.js";
 // Model" section), array `.length` pseudo-properties, and a node's derived
 // `globalMatrix`.
 export function isReadOnlyPointer(resolved: string): boolean {
+  return isReadOnlyMemo(resolved);
+}
+
+// Pure function of the pointer text (memoized, pointer-memo.ts).
+const isReadOnlyMemo = memoizeByString((resolved: string): boolean => {
   if (resolved.includes("/extensions/KHR_interactivity/")) {
     return true;
   }
   if (core21PointerInfo(resolved)?.readOnly) {
     return true;
   }
-  const tokens = resolved.split("/").filter(Boolean);
+  const tokens = pointerTokens(resolved);
   const last = tokens[tokens.length - 1] ?? "";
   return last.endsWith(".length") || last === "globalMatrix";
-}
+});
 
 // Whether a property currently holding `current` (as resolved from the asset)
 // has an Object Model type that `signature` can write to. Scalars are
@@ -63,8 +69,53 @@ export function propertyAcceptsSignature(current: unknown, signature: string): b
 // property below them.
 const OPTIONAL_PARENT_TOKENS = new Set(["pbrMetallicRoughness", "weights", "translation", "rotation", "scale", "extras"]);
 
+// Everything canWritePointer derives from the TEXT of the resolved pointer
+// alone, computed once per distinct pointer (pointer-memo.ts). It holds no
+// fact about the asset, the registry or any other mutable state: every such
+// check still runs on every call below.
+type WritePlan = {
+  readOnly: boolean;
+  core21: Readonly<Core21PointerInfo> | null;
+  extras: boolean;
+  // Node index of a `/nodes/N/rotation|scale` pointer, else -1.
+  trsNode: number;
+  // The proper prefixes `/a`, `/a/b`, ... that must exist, and whether each
+  // one may legitimately be absent.
+  prefixes: readonly string[];
+  optional: readonly boolean[];
+};
+
+const writePlan = memoizeByString((resolved: string): WritePlan => {
+  const core21 = core21PointerInfo(resolved);
+  const trs = /^\/nodes\/(\d+)\/(rotation|scale)$/.exec(resolved);
+  const raw = pointerTokens(resolved);
+  const prefixes: string[] = [];
+  const optional: boolean[] = [];
+  for (let k = 1; k < raw.length; k += 1) {
+    prefixes.push(`/${raw.slice(0, k).join("/")}`);
+    // `extensions` and the extension objects directly below it may be absent
+    // (e.g. a node without a KHR_node_visibility object still has a
+    // writable `visible` property -- the Object Model defines its default).
+    optional.push(OPTIONAL_PARENT_TOKENS.has(raw[k - 1]) || raw[k - 1] === "extensions" || raw[k - 2] === "extensions");
+  }
+  return Object.freeze({
+    readOnly: isReadOnlyPointer(resolved),
+    core21: core21 ? Object.freeze(core21) : null,
+    extras: isExtrasPointer(resolved),
+    trsNode: trs ? Number(trs[1]) : -1,
+    prefixes: Object.freeze(prefixes),
+    optional: Object.freeze(optional)
+  });
+});
+
 // Full pre-write validation of a resolved pointer for pointer/set. `resolve`
 // is the caller's own pointer reader.
+//
+// Only the string analysis is taken from the memoized WritePlan. The checks
+// against the asset (`resolve`, index ranges, static matrix, current value
+// type) and against the Object Model registry run on every call, in the same
+// order as before, so the verdict always reflects the document and registry
+// as they are NOW.
 export function canWritePointer(
   resolved: string,
   signature: string,
@@ -72,20 +123,21 @@ export function canWritePointer(
   gltf?: unknown,
   registry?: ObjectModelRegistry
 ): boolean {
-  if (isReadOnlyPointer(resolved)) {
+  const plan = writePlan(resolved);
+  if (plan.readOnly) {
     return false;
   }
   // glTF 2.1 core pointers (object-model-21.ts): strict declared type; the
   // resolver already reports isValid=false for gated (minVersion < 2.1) or
   // missing targets.
-  const core21 = core21PointerInfo(resolved);
+  const core21 = plan.core21;
   if (core21) {
     return resolve(resolved).isValid && core21.type === signature;
   }
   // Object Model table (object-model-table.ts): the pointer must match a
   // template, address existing array elements, be mutable and have exactly
   // the configured type. Pointers into `extras` are left to the generic walk.
-  if (gltf !== undefined && !isExtrasPointer(resolved)) {
+  if (gltf !== undefined && !plan.extras) {
     const entry = resolveObjectModelEntry(gltf, resolved, registry);
     if (!entry || entry.access !== "rw" || entry.type !== signature) {
       return false;
@@ -93,24 +145,17 @@ export function canWritePointer(
   }
   // ObjectModel.adoc: when the node carries a static `matrix`, its rotation and
   // scale pointers are undefined (translation stays defined and writable).
-  const trs = /^\/nodes\/(\d+)\/(rotation|scale)$/.exec(resolved);
-  if (trs && gltf !== undefined) {
-    const matrix = (gltf as { nodes?: Array<{ matrix?: unknown }> }).nodes?.[Number(trs[1])]?.matrix;
+  if (plan.trsNode >= 0 && gltf !== undefined) {
+    const matrix = (gltf as { nodes?: Array<{ matrix?: unknown }> }).nodes?.[plan.trsNode]?.matrix;
     if (Array.isArray(matrix) && matrix.length === 16) {
       return false;
     }
   }
-  const raw = resolved.split("/").filter(Boolean);
   // Every collection element / container above the target must exist
   // (writing into a missing node, mesh, light, ... is an error, never an
   // implicit creation).
-  for (let k = 1; k < raw.length; k += 1) {
-    const prefix = `/${raw.slice(0, k).join("/")}`;
-    // `extensions` and the extension objects directly below it may be absent
-    // (e.g. a node without a KHR_node_visibility object still has a
-    // writable `visible` property -- the Object Model defines its default).
-    const optional = OPTIONAL_PARENT_TOKENS.has(raw[k - 1]) || raw[k - 1] === "extensions" || raw[k - 2] === "extensions";
-    if (!resolve(prefix).isValid && !optional) {
+  for (let k = 0; k < plan.prefixes.length; k += 1) {
+    if (!resolve(plan.prefixes[k]).isValid && !plan.optional[k]) {
       return false;
     }
   }

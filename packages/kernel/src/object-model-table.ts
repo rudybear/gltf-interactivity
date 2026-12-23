@@ -18,6 +18,8 @@
 // / C# / GDScript runtimes (between BEGIN/END GENERATED markers) and
 // `--check` fails when they drift. Keep this file environment-neutral.
 
+import { decodedPointerTokens, memoizeByString } from "./pointer-memo.js";
+
 export type OmType = "bool" | "int" | "float" | "float2" | "float3" | "float4" | "float4x4" | "float[]" | "ref";
 export type OmAccess = "rw" | "ro";
 // `extension` is set on rows registered through ObjectModelRegistry (draft /
@@ -168,21 +170,28 @@ export const OBJECT_MODEL_TABLE: readonly OmEntry[] = buildTable();
 
 const BY_SHAPE = new Map<string, OmEntry>(OBJECT_MODEL_TABLE.map((entry) => [entry.shape, entry]));
 
-function splitPointer(resolved: string): string[] {
-  return resolved.split("/").filter(Boolean).map((t) => t.replace(/~1/g, "/").replace(/~0/g, "~"));
+// Decoded tokens of a resolved pointer. Pure function of the text: memoized,
+// frozen and shared (pointer-memo.ts) -- read only.
+function splitPointer(resolved: string): readonly string[] {
+  return decodedPointerTokens(resolved);
 }
 
 const INDEX_TOKEN = /^\d+$/;
 
-// Replaces every all-digit segment with `#`.
+// Replaces every all-digit segment with `#`. Pure function of the text
+// (memoized, pointer-memo.ts).
+const omShapeMemo = memoizeByString((resolved: string): string => "/" + splitPointer(resolved).map((t) => (INDEX_TOKEN.test(t) ? "#" : t)).join("/"));
+
 export function omShape(resolved: string): string {
-  return "/" + splitPointer(resolved).map((t) => (INDEX_TOKEN.test(t) ? "#" : t)).join("/");
+  return omShapeMemo(resolved);
 }
 
 // True for pointers into application-defined `extras` objects, which this
-// table does not constrain.
+// table does not constrain. Pure function of the text (memoized).
+const isExtrasMemo = memoizeByString((resolved: string): boolean => splitPointer(resolved).includes("extras"));
+
 export function isExtrasPointer(resolved: string): boolean {
-  return splitPointer(resolved).includes("extras");
+  return isExtrasMemo(resolved);
 }
 
 const OM_TYPES = new Set<string>(["bool", "int", "float", "float2", "float3", "float4", "float4x4", "ref"]);

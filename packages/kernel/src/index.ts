@@ -9,6 +9,7 @@ export * from "./fn-naming.js";
 export * from "./animation.js";
 export * from "./buffers.js";
 export * from "./object-model-21.js";
+export * from "./pointer-memo.js";
 export * from "./pointer-path.js";
 export * from "./validate-pointers.js";
 export * from "./object-model-table.js";

@@ -9,7 +9,7 @@
 // extension-enabled flags, runtime limits, active camera pose, animation
 // control state, delay/event reference validity).
 import type { ObjectModelRegistry } from "@gltfi/kernel";
-import { assetCapabilityVersion, canWritePointer, gateObjectModelGet, resolveOmRef, defaultValue, getAnimationTimeRange, isReadOnlyPointer, mat4Compose, mat4Mul, readActiveCameraPointer, resolveCore21Pointer } from "@gltfi/kernel";
+import { assetCapabilityVersion, canWritePointer, decodedPointerTokens, gateObjectModelGet, resolveOmRef, defaultValue, getAnimationTimeRange, isReadOnlyPointer, mat4Compose, mat4Mul, readActiveCameraPointer, resolveCore21Pointer } from "@gltfi/kernel";
 import type { ActiveCameraProjection } from "@gltfi/kernel";
 import type { ValueType } from "@gltfi/kernel";
 
@@ -148,7 +148,9 @@ const REF_COLLECTIONS: Record<string, string> = {
 };
 
 function resolvePointerRef(gltf: any, resolved: string): { value: string; isValid: boolean } {
-  const tokens = resolved.split("/").filter(Boolean).map(decodeToken);
+  // Pure function of the pointer text: memoized, frozen, read-only (kernel
+  // pointer-memo.ts).
+  const tokens = decodedPointerTokens(resolved);
   if (tokens.length === 0) {
     return { value: "", isValid: false };
   }
@@ -211,7 +213,9 @@ function resolvePointerValue(gltf: any, resolved: string): { value: any; isValid
   if (core21) {
     return { value: core21.value, isValid: core21.isValid };
   }
-  const tokens = resolved.split("/").filter(Boolean).map(decodeToken);
+  // Pure function of the pointer text: memoized, frozen, read-only (kernel
+  // pointer-memo.ts).
+  const tokens = decodedPointerTokens(resolved);
   let current: any = gltf;
   let nodeIndex: number | null = null;
   let meshIndex: number | null = null;
@@ -316,7 +320,9 @@ function resolvePointerValue(gltf: any, resolved: string): { value: any; isValid
 }
 
 function setPointerValue(gltf: any, resolved: string, value: unknown): boolean {
-  const tokens = resolved.split("/").filter(Boolean).map(decodeToken);
+  // Pure function of the pointer text: memoized, frozen, read-only (kernel
+  // pointer-memo.ts).
+  const tokens = decodedPointerTokens(resolved);
   let current: any = gltf;
   let parent: any = null;
   let parentKey: string | number | null = null;

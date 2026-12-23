@@ -32,7 +32,8 @@ import {
   mat4Transpose,
   normalizeVec3,
   parseScalar,
-  parsePointerTemplate,
+  pointerTemplateParams,
+  decodedPointerTokens,
   resolveCore21Pointer,
   quatAngleBetween,
   quatFromAxisAngle,
@@ -1354,8 +1355,11 @@ function getInputOptional(runtime: RuntimeGraph, nodeId: number, socket: string,
   return entry;
 }
 
-function decodePointerToken(token: string) {
-  return token.replace(/~1/g, "/").replace(/~0/g, "~");
+// Template substitution. A pointer without template parameters (`params`
+// empty, the common case) resolves to itself: resolvePointerTemplate would
+// split it on "/" and join it back unchanged.
+function resolveTemplate(pointer: string, params: readonly unknown[], inputs: Record<string, number | string>): string | null {
+  return params.length === 0 ? pointer : resolvePointerTemplate(pointer, inputs);
 }
 
 function nodeHasStaticMatrix(node: any): boolean {
@@ -1432,7 +1436,9 @@ function resolvePointerValue(data: any, pointer: string): { value: any; isValid:
   if (core21) {
     return { value: core21.value, isValid: core21.isValid };
   }
-  const tokens = pointer.split("/").filter(Boolean).map(decodePointerToken);
+  // Decoded tokens are a pure function of the pointer text: memoized, frozen,
+  // read-only (kernel pointer-memo.ts).
+  const tokens = decodedPointerTokens(pointer);
   let current: any = data;
   let nodeIndex: number | null = null;
   let meshIndex: number | null = null;
@@ -1578,7 +1584,9 @@ function resolvePointerValue(data: any, pointer: string): { value: any; isValid:
 }
 
 function setPointerValue(data: any, pointer: string, value: any): boolean {
-  const tokens = pointer.split("/").filter(Boolean).map(decodePointerToken);
+  // Decoded tokens are a pure function of the pointer text: memoized, frozen,
+  // read-only (kernel pointer-memo.ts).
+  const tokens = decodedPointerTokens(pointer);
   let current: any = data;
   let parent: any = null;
   let parentKey: string | number | null = null;
@@ -1874,7 +1882,7 @@ const REF_COLLECTIONS: Record<string, string> = {
 };
 
 function resolvePointerRef(data: any, resolved: string): { value: Value; isValid: boolean } {
-  const tokens = resolved.split("/").filter(Boolean).map(decodePointerToken);
+  const tokens = decodedPointerTokens(resolved);
   if (tokens.length === 0) {
     return { value: defaultValue("ref"), isValid: false };
   }
@@ -1933,7 +1941,8 @@ function handlePointerInterpolate(runtime: RuntimeGraph, nodeId: number, stack: 
   const typeIndex = getConfigValue(node, "type") as number | undefined;
   const signature = runtime.graph.types[typeIndex ?? 2]?.signature ?? "float";
   const inputs: Record<string, number | string> = {};
-  for (const param of parsePointerTemplate(pointer)) {
+  const params = pointerTemplateParams(pointer);
+  for (const param of params) {
     const input = getInput(runtime, nodeId, param.name, stack);
     if (param.kind === "ref") {
       const ref = input.type === "ref" ? String(input.data[0] ?? "") : "";
@@ -1949,7 +1958,7 @@ function handlePointerInterpolate(runtime: RuntimeGraph, nodeId: number, stack: 
     }
     inputs[param.name] = Math.trunc(raw);
   }
-  const resolved = resolvePointerTemplate(pointer, inputs);
+  const resolved = resolveTemplate(pointer, params, inputs);
   if (resolved === null) {
     return false;
   }
@@ -1991,7 +2000,7 @@ function handlePointerGet(runtime: RuntimeGraph, nodeId: number, stack: Set<stri
   }
   const typeIndex = getConfigValue(node, "type") as number | undefined;
   const signature = runtime.graph.types[typeIndex ?? 2]?.signature ?? "float";
-  const params = parsePointerTemplate(pointer);
+  const params = pointerTemplateParams(pointer);
   const inputs: Record<string, number | string> = {};
   for (const param of params) {
     const input = getInput(runtime, nodeId, param.name, stack);
@@ -2026,7 +2035,7 @@ function handlePointerGet(runtime: RuntimeGraph, nodeId: number, stack: Set<stri
     }
     return { value: defaultValue(signature), isValid: false };
   }
-  const resolved = resolvePointerTemplate(pointer, inputs);
+  const resolved = resolveTemplate(pointer, params, inputs);
   if (resolved === null) {
     return { value: defaultValue(signature), isValid: false };
   }
@@ -2072,7 +2081,7 @@ function handlePointerSet(runtime: RuntimeGraph, nodeId: number, stack: Set<stri
   const valueInput = getInput(runtime, nodeId, "value", stack);
   const typeIndex = getConfigValue(node, "type") as number | undefined;
   const signature = runtime.graph.types[typeIndex ?? 2]?.signature ?? "float";
-  const params = parsePointerTemplate(pointer);
+  const params = pointerTemplateParams(pointer);
   const inputs: Record<string, number | string> = {};
   for (const param of params) {
     const input = getInput(runtime, nodeId, param.name, stack);
@@ -2097,7 +2106,7 @@ function handlePointerSet(runtime: RuntimeGraph, nodeId: number, stack: Set<stri
     }
     inputs[param.name] = value;
   }
-  const resolved = resolvePointerTemplate(pointer, inputs);
+  const resolved = resolveTemplate(pointer, params, inputs);
   if (resolved === null) {
     if (runtime.trace) {
       runtime.trace.push(-2000 - nodeId);

@@ -69,6 +69,8 @@ export function assetCapabilityVersion(gltf: any): { major: number; minor: numbe
   return { major: 2, minor: 0 };
 }
 
+import { memoizeByString, pointerTokens } from "./pointer-memo.js";
+
 type ShapeParam = { group: string; prop: string; type: Core21Type; def: number[] | number | null };
 
 const SHAPE_PARAMS: ShapeParam[] = [
@@ -104,8 +106,15 @@ type Parsed =
 
 const INDEX = /^\d+$/;
 
-function parse(resolved: string): Parsed | null {
-  const t = resolved.split("/").filter(Boolean);
+// Pure function of the pointer text, so memoized (pointer-memo.ts); the
+// Parsed result is frozen and shared.
+const parse = memoizeByString((resolved: string): Parsed | null => {
+  const p = parseUncached(resolved);
+  return p ? Object.freeze(p) : null;
+});
+
+function parseUncached(resolved: string): Parsed | null {
+  const t = pointerTokens(resolved);
   const [a, b, c, d] = t;
   if (t.length === 1) {
     if (a === "externalAssets.length" || a === "files.length" || a === "shapes.length") {
