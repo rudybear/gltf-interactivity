@@ -577,6 +577,25 @@ export type SpliceReport = {
 
 export type SpliceResult = { container: Container; report: SpliceReport };
 
+// JSON.stringify writes -0 as "0". A graph literal -0 is not 0 (atan2, 1/x,
+// signed min/max), so it is written as "-0", which is valid JSON and parses
+// back to -0. (JSON.rawJSON would do, but not every target has it.)
+function stringifyKeepingNegativeZero(value: unknown): string {
+  let found = false;
+  let mark = "-0";
+  const plain = JSON.stringify(value, (_key, v) => {
+    found ||= Object.is(v, -0);
+    return v;
+  });
+  if (!found) {
+    return plain;
+  }
+  while (plain.includes(mark)) {
+    mark = `#${mark}#`;
+  }
+  return JSON.stringify(value, (_key, v) => (Object.is(v, -0) ? mark : v)).split(JSON.stringify(mark)).join("-0");
+}
+
 // Splices a single graph element (extensions.KHR_interactivity.graphs[N])
 // into the container, preserving every byte outside that element's span —
 // including sibling keys like the "graph" selector and any other graphs,
@@ -590,7 +609,7 @@ export function spliceGraph(container: Container, graphIndex: number, newGraphJs
   const span = locateJsonSpanSafe(container.jsonText, path);
 
   if (span) {
-    const replacement = JSON.stringify(newGraphJson);
+    const replacement = stringifyKeepingNegativeZero(newGraphJson);
     const edits: JsonEdit[] = [{ start: span.start, end: span.end, replacement }];
     const missing = missingExtensionsUsed(container.json, newGraphJson);
     if (missing.length > 0) {
@@ -609,7 +628,7 @@ export function spliceGraph(container: Container, graphIndex: number, newGraphJs
 
   const json = deepCloneJson(container.json);
   ensureGraphSlot(json, graphIndex, newGraphJson);
-  const newJsonText = JSON.stringify(json);
+  const newJsonText = stringifyKeepingNegativeZero(json);
   return {
     container: rebuildContainerWithJsonText(container, newJsonText, json),
     report: { mode: "reserialize", spanBytesBefore: 0, spanBytesAfter: newJsonText.length }
@@ -669,7 +688,7 @@ function buildExtensionsUsedAppendEdit(text: string, names: string[]): JsonEdit 
 }
 
 function deepCloneJson(json: any): any {
-  return JSON.parse(JSON.stringify(json));
+  return JSON.parse(stringifyKeepingNegativeZero(json));
 }
 
 function ensureGraphSlot(json: any, graphIndex: number, newGraphJson: unknown): void {

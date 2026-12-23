@@ -329,3 +329,28 @@ describe("spliceGraph on a .gltf text container", () => {
     expect((newContainer.json as any).extensionsUsed).toContain("KHR_interactivity");
   });
 });
+
+describe("spliceGraph keeps negative zero", () => {
+  // JSON.stringify(-0) is "0"; a graph literal -0 is a different value.
+  const graph = (tag: string) => ({ nodes: [{ declaration: 0, values: { a: { type: 0, value: [-0] }, b: { type: 0, value: [0, -1, 1e-7] } }, extras: { tag } }] });
+  const values = (json: any) => json.extensions.KHR_interactivity.graphs[0].nodes[0].values;
+
+  it.each([["spliced into an existing slot", { graphs: [{}] }], ["re-serialized into a new slot", undefined]])("%s", (_name, khr) => {
+    for (const tag of ["plain", "-0", "#-0#", '"-0"']) {
+      const jsonText = JSON.stringify({ asset: { version: "2.0" }, ...(khr ? { extensions: { KHR_interactivity: khr } } : {}) });
+      const container = parseContainer(new TextEncoder().encode(jsonText));
+      const { container: out } = spliceGraph(container, 0, graph(tag));
+      for (const json of [out.json, JSON.parse(out.jsonText)]) {
+        expect(values(json).a.value).toEqual([-0]); // toEqual tells -0 from 0
+        expect(values(json).b.value).toEqual([0, -1, 1e-7]);
+        expect(json.extensions.KHR_interactivity.graphs[0].nodes[0].extras.tag).toBe(tag);
+      }
+    }
+  });
+
+  it("writes the same text as JSON.stringify when there is no negative zero", () => {
+    const g = { nodes: [{ declaration: 0, values: { a: { type: 0, value: [0, 1.5, 1e21] } } }] };
+    const container = parseContainer(new TextEncoder().encode('{"asset":{"version":"2.0"},"extensions":{"KHR_interactivity":{"graphs":[{}]}}}'));
+    expect(spliceGraph(container, 0, g).container.jsonText).toContain(JSON.stringify(g));
+  });
+});

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `equivalentGraphs` (`gltfi verify-equal`): outputs of `flow/sequence` and `flow/multiGate` are compared in the spec's Socket Order (UTF-16 code units of the ids). It used numeric order, so `"0"`..`"10"` passed for `"00"`..`"10"`, and it ignored sequence outputs with non-numeric ids.
+- `spliceGraph` / `gltfi apply`: a literal `-0` is written as `-0`; it became `0`.
 
 ## 0.5.1 - 2026-12-03
 
