@@ -11,6 +11,7 @@ Conformance gates against the official Khronos test assets (corpus pinned at `f9
 | Gate | Pipeline | Status |
 |------|----------|--------|
 | V1 Interpreter | graph → interpreter | **158/158** |
+| V1 Interpreter, `staticGraph` mode | graph → interpreter with [`staticGraph: true`](docs/design/static-graph-mode.md) | **158/158** |
 | V2 Compiled (TS) | graph → TypeScript → execute | **158/158** |
 | V3 Roundtrip (TS) | graph → TypeScript → parse → graph′ → interpreter | **158/158** |
 | V2 Compiled (Lua) | graph → Lua → execute (wasmoon) | **145/158** (runtime port pending) |
@@ -108,6 +109,7 @@ See [`examples/README.md`](examples/README.md) for the full index and the same s
 
 ```bash
 pnpm fuzz                        # 200 graphs, fixed default seed
+pnpm fuzz:static                 # same graphs, on event/onStart and event/onTick: interpreter default vs `staticGraph` mode vs compiled
 node packages/conformance/dist/fuzz.js --seed 42 --count 500
 ```
 
@@ -136,7 +138,7 @@ node packages/conformance/dist/fuzz.js --seed 42 --count 500
 - [docs/design/pointer-string-memo.md](docs/design/pointer-string-memo.md) — what the pointer read/write path memoizes (pure functions of the pointer text only) and why no write verdict is cached.
 - [docs/design/interpreter-value-cache-gc.md](docs/design/interpreter-value-cache-gc.md) — why the interpreter empties its per-flow-node value cache by replacing the Map instead of `clear()` (garbage-collector behaviour), and what a host can observe.
 - [docs/design/interpreter-cycle-guard.md](docs/design/interpreter-cycle-guard.md) — how the interpreter detects value cycles without building a Set of key strings per flow node, and why that is the same guard.
-- [docs/design/interpreter-ontick-index.md](docs/design/interpreter-ontick-index.md) — the interpreter remembers which nodes are `event/onTick` instead of scanning all nodes every tick; which live-graph edits are still followed and the one that is not.
+- [docs/design/static-graph-mode.md](docs/design/static-graph-mode.md) — the interpreter's opt-in `staticGraph` option: the host promises to announce graph edits with `notifyGraphChanged`, and the runtime may precompute from the graph; what each mode guarantees.
 - [docs/design/animation-playback.md](docs/design/animation-playback.md) — `animation/start|stop|stopAt` semantics per spec (infinite virtual timeline, state table, done-flow rules), the no-autoplay host rule, and this runtime's sampling gaps.
 - [docs/spec-feedback/khr-interactivity-animation.md](docs/spec-feedback/khr-interactivity-animation.md) — filing-ready issues for Khronos on the spec's animation control section (text defects, underspecification, design gaps).
 

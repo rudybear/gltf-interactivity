@@ -2,6 +2,8 @@
 // RefEcho_FileA.glb + RefEcho_FileB.glb into ONE session joined to a shared
 // EventBus and judges all three sub-tests (A: 2, B: 1). Run for the
 // interpreter, the compiled TS engine, and the two mixed pairings.
+// `--static-graph`: the interpreter members run with the `staticGraph` option
+// (docs/design/static-graph-mode.md); `pnpm conf:interglb-static`.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -20,6 +22,8 @@ import { CONFORMANCE_ACTIVE_CAMERA, type TestJson } from "./protocol.js";
 const FILES = ["RefEcho_FileA", "RefEcho_FileB"] as const;
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 const CACHE_DIR = process.env.SCRATCH ? path.join(process.env.SCRATCH, "gltfi-compiled-cache") : path.join(REPO_ROOT, "node_modules/.cache/gltfi");
+
+const staticGraph = process.argv.includes("--static-graph");
 
 type Kind = "interp" | "compiled";
 type Loaded = { name: string; glbPath: string; testJson: TestJson; factory?: EngineFactory; gltf: unknown; glbBin: DataView | null };
@@ -59,7 +63,7 @@ async function load(name: string): Promise<Loaded> {
 function makeMember(loaded: Loaded, kind: Kind, bus: EventBus): GroupMember {
   let engine: EngineLike;
   if (kind === "interp") {
-    const runtime = createRuntimeFromGlbFile(loaded.glbPath, { activeCamera: CONFORMANCE_ACTIVE_CAMERA });
+    const runtime = createRuntimeFromGlbFile(loaded.glbPath, { activeCamera: CONFORMANCE_ACTIVE_CAMERA, staticGraph });
     joinEventBus(runtime, bus, loaded.name);
     engine = interpEngineFromRuntime(runtime);
   } else {

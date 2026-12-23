@@ -32,6 +32,8 @@
 //    variable reads — so there's no risk of interpreter/compiled
 //    disagreeing over how many times a "readsState"/"volatile" node gets
 //    evaluated.
+//  - `--static-graph` (`pnpm fuzz:static`) checks the interpreter's
+//    `staticGraph` option on the same graphs: see runStaticGraphCase.
 import fs from "node:fs";
 import path from "node:path";
 import * as esbuild from "esbuild";
@@ -523,8 +525,9 @@ function defaultLiteral(rng: Rng, sig: Sig): number | boolean {
 const TICKS = 5;
 const DT = 1 / 60;
 
-function runInterpreter(graph: Graph): Value[] {
-  const runtime = createRuntime(graph, {});
+function runInterpreter(graph: Graph, options: { staticGraph?: boolean; trace?: number[] } = {}): Value[] {
+  const runtime = createRuntime(graph, {}, { staticGraph: options.staticGraph });
+  runtime.trace = options.trace;
   runtime.graph.nodes.forEach((node, index) => {
     if ((runtime.graph.declarations[node.declaration]?.op ?? "") === "event/onStart") {
       executeFlow(runtime, index);
@@ -617,11 +620,53 @@ function diffValues(interp: Value[], compiled: Value[]): string | null {
   return null;
 }
 
+// `--static-graph`: the interpreter with the `staticGraph` option must run the
+// same nodes in the same order as without it and leave bit-identical variables,
+// and must still agree with the compiled engine. The generator only makes
+// event/onStart graphs, and what the option changes is the tick, so every graph
+// is run a second time with its handler turned into event/onTick.
+//
+// Run every tick, a statement after a loop can set that loop's counter far
+// below its bound for the next tick. The interpreter stops such a loop after
+// 10000 iterations, the compiled engine runs it to the end (up to 2^31), so
+// those cases are compared between the two modes only, and counted.
+const RUNAWAY_TRACE = 10000;
+let notComparedWithCompiled = 0;
+
+async function runStaticGraphCase(generated: Graph): Promise<string | null> {
+  const declarations = generated.declarations.map((d) => (d.op === "event/onStart" ? { ...d, op: "event/onTick" } : d));
+  for (const [label, graph] of [["onStart", generated], ["onTick", { ...generated, declarations }]] as const) {
+    const liveTrace: number[] = [];
+    const staticTrace: number[] = [];
+    const live = runInterpreter(graph, { trace: liveTrace });
+    const fixed = runInterpreter(graph, { trace: staticTrace, staticGraph: true });
+    if (staticTrace.length === 0) {
+      return `${label}: no node ran`;
+    }
+    if (staticTrace.join() !== liveTrace.join()) {
+      return `${label}: node order differs between the default and the static graph mode`;
+    }
+    const at = live.findIndex((v, i) => v.type !== fixed[i].type || !v.data.every((x, k) => Object.is(x, fixed[i].data[k])));
+    if (at >= 0) {
+      return `${label}: variable ${at} differs between the default and the static graph mode: ${live[at].data} vs ${fixed[at].data}`;
+    }
+    if (staticTrace.length >= RUNAWAY_TRACE) {
+      notComparedWithCompiled += 1;
+      continue;
+    }
+    const mismatch = diffValues(fixed, await runCompiled(graph));
+    if (mismatch) {
+      return `${label}, static graph mode vs compiled: ${mismatch}`;
+    }
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // CLI entry point
 // ---------------------------------------------------------------------------
 
-function parseArgs(argv: string[]): { seed: number; count: number } {
+function parseArgs(argv: string[]): { seed: number; count: number; staticGraph: boolean } {
   let seed = 1234567;
   let count = 200;
   for (let i = 0; i < argv.length; i += 1) {
@@ -633,7 +678,7 @@ function parseArgs(argv: string[]): { seed: number; count: number } {
       i += 1;
     }
   }
-  return { seed, count };
+  return { seed, count, staticGraph: argv.includes("--static-graph") };
 }
 
 const FAILURES_DIR = path.resolve(import.meta.dirname, "../../../fuzz-failures");
@@ -647,16 +692,14 @@ function writeFailure(index: number, seed: number, graph: Graph, reason: string)
 
 async function main() {
   assertRegistrySafe();
-  const { seed, count } = parseArgs(process.argv.slice(2));
+  const { seed, count, staticGraph } = parseArgs(process.argv.slice(2));
   const rng = mulberry32(seed);
   let failures = 0;
 
   for (let i = 0; i < count; i += 1) {
     const { graph } = generateGraph(rng);
     try {
-      const interpValues = runInterpreter(graph);
-      const compiledValues = await runCompiled(graph);
-      const mismatch = diffValues(interpValues, compiledValues);
+      const mismatch = staticGraph ? await runStaticGraphCase(graph) : diffValues(runInterpreter(graph), await runCompiled(graph));
       if (mismatch) {
         failures += 1;
         const filePath = writeFailure(i, seed, graph, mismatch);
@@ -670,6 +713,9 @@ async function main() {
     }
   }
 
+  if (staticGraph) {
+    console.log(`static graph mode vs default: ${2 * count} runs; ${notComparedWithCompiled} of them not compared with the compiled engine (loop past the interpreter's iteration cap).`);
+  }
   console.log(`${count} graphs fuzzed (seed=${seed}), ${count - failures} passed, ${failures} failed.`);
   if (failures > 0) {
     process.exit(1);

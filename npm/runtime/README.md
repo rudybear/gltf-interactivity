@@ -36,6 +36,16 @@ runtime.setHover(-1, [NaN, NaN, NaN]); // pointer is over nothing: fires hover-o
 runtime.setSelection(nodeIndex, [x, y, z], [ox, oy, oz]);
 ```
 
+### Static graph mode
+
+By default the graph is live: the interpreter looks at it afresh, so an in-place edit is followed. If your host does not edit graphs while they run (a viewer or a player), say so and the per-tick scan of all nodes goes away:
+
+```ts
+const runtime = new InteractivityRuntime(graph, gltf, glbBin, { staticGraph: true }); // also a createRuntime option
+```
+
+The behaviour is the same as long as the promise is kept. If you do edit the graph object, call `runtime.notifyGraphChanged()` between ticks (with the bare core: `notifyGraphChanged(runtimeGraph)`): the graph is validated and read again and everything derived from it is rebuilt; variables, delays and node state are kept. The call works in the default mode too. Details: [static-graph-mode.md](https://github.com/rudybear/gltf-interactivity/blob/main/docs/design/static-graph-mode.md).
+
 ### Invalid graphs
 
 Inputs are validated against the spec's Validation section at load. `resolveGraph`, `createRuntime` and `new InteractivityRuntime(...)` throw an `InteractivityValidationError` if the extension or graph is invalid (an invalid default graph rejects the whole extension, so no graph runs):

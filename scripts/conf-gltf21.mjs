@@ -18,6 +18,7 @@ for (const dir of [path.join(os.homedir(), ".dotnet"), path.join(os.homedir(), "
 }
 const RUNNERS = [
   ["interpreter", "run-interp", null],
+  ["interpreter, static graph", "run-interp", null, "--static-graph"],
   ["compiled ts", "run-compiled", null],
   ["compiled lua", "run-compiled-lua", null],
   ["compiled py", "run-compiled-py", "python3"],
@@ -34,13 +35,13 @@ const have = (bin) => {
   return !r.error;
 };
 let failed = 0;
-for (const [label, script, tool] of RUNNERS) {
+for (const [label, script, tool, ...args] of RUNNERS) {
   if (tool && !have(tool)) {
     console.log(`SKIPPED ${label}: ${tool} not found`);
     if (!allowMissing) failed += 1;
     continue;
   }
-  const r = spawnSync("node", [path.join(ROOT, "packages/conformance/dist", `${script}.js`)], { env, encoding: "utf8" });
+  const r = spawnSync("node", [path.join(ROOT, "packages/conformance/dist", `${script}.js`), ...args], { env, encoding: "utf8" });
   const lines = `${r.stdout}${r.stderr}`.trim().split("\n");
   const ok = r.status === 0;
   console.log(`${ok ? "PASS" : "FAIL"} ${label}: ${lines.filter((l) => /\d+ tests/.test(l)).pop() ?? lines.pop()}`);

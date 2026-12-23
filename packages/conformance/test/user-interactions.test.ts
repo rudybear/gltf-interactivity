@@ -21,7 +21,9 @@ describe("UserInteractions/* corpus category (F10)", () => {
     expect(assets.map((a) => a.name).sort()).toEqual(["UserInteractions/eventOnHover", "UserInteractions/eventOnSelect"]);
   });
 
-  it.each(assets)("$name passes judgeInteractionTest against the interpreter engine", (asset) => {
+  // both interpreter graph modes (docs/design/static-graph-mode.md)
+  const runs = assets.flatMap((asset) => [false, true].map((staticGraph) => ({ ...asset, staticGraph })));
+  it.each(runs)("$name passes judgeInteractionTest against the interpreter engine (staticGraph: $staticGraph)", (asset) => {
     const testJson = JSON.parse(fs.readFileSync(asset.testPath, "utf8")) as TestJson;
     // Sanity-check the fixture actually exercises the interaction-injection
     // path this test is for — if the corpus ever restructures this away,
@@ -31,7 +33,7 @@ describe("UserInteractions/* corpus category (F10)", () => {
 
     const gltf = createRuntimeFromGlbFile(asset.glbPath).gltf;
     const result = judgeInteractionTest(
-      () => createInteractivityRuntimeFromGlbFile(asset.glbPath).asEngineLike(),
+      () => createInteractivityRuntimeFromGlbFile(asset.glbPath, { staticGraph: asset.staticGraph }).asEngineLike(),
       testJson,
       { nodeWorldPosition: (nodeIndex) => worldPositionOfNode(gltf, nodeIndex) }
     );

@@ -2,7 +2,7 @@
 // bubbling and dirty tracking for a scene renderer. Ported from the browser
 // fork's runtime/index.ts; adjusted to import the core's own Graph type
 // instead of a host-app-specific KHR_interactivity parser type.
-import { advanceTime, createRuntime, executeFlow, normalizeGraph, type Graph, type RuntimeGraph, type Value } from "./interpreter.js";
+import { advanceTime, createRuntime, executeFlow, normalizeGraph, notifyGraphChanged, type Graph, type RuntimeGraph, type Value } from "./interpreter.js";
 import { assertValidExtension, assertValidGraph, type ActiveCameraProjection, type ObjectModelExtensions } from "@gltfi/kernel";
 import { joinEventBus, type EventBus } from "./event-bus.js";
 
@@ -70,6 +70,8 @@ export type EngineInteractive = EngineLike & {
 export class InteractivityRuntime {
   private runtime: RuntimeGraph;
   private graph: Graph;
+  private readonly checkInput: () => void;
+  private readonly readInput: () => Graph;
   private adapter: SceneAdapter | null = null;
   private events: InteractivityEvent[] = [];
   private lastEvent: string = "none";
@@ -92,6 +94,10 @@ export class InteractivityRuntime {
       // Draft / vendor extension Object Model rows (see @gltfi/kernel
       // ObjectModelRegistry) this runtime instance accepts for pointers.
       objectModelExtensions?: ObjectModelExtensions | null;
+      // Promise not to edit `graph` without calling notifyGraphChanged()
+      // afterwards (default false): the runtime may then work from data it
+      // derived from the graph once. See createRuntime's option.
+      staticGraph?: boolean;
     } = {}
   ) {
     if (!graph) {
@@ -103,14 +109,18 @@ export class InteractivityRuntime {
     // gltf's own KHR_interactivity graphs the whole extension is validated
     // too (an invalid sibling/default selection rejects the extension).
     const ext = (gltf as { extensions?: { KHR_interactivity?: { graphs?: unknown } } } | null | undefined)?.extensions?.KHR_interactivity;
-    if (options.validate === false) {
-      // trusted / unvalidated input
-    } else if (ext && Array.isArray(ext.graphs) && ext.graphs.includes(graph)) {
-      assertValidExtension(ext);
-    } else {
-      assertValidGraph(graph);
-    }
-    this.graph = normalizeGraph(graph);
+    this.checkInput = () => {
+      if (options.validate === false) {
+        // trusted / unvalidated input
+      } else if (ext && Array.isArray(ext.graphs) && ext.graphs.includes(graph)) {
+        assertValidExtension(ext);
+      } else {
+        assertValidGraph(graph);
+      }
+    };
+    this.readInput = () => normalizeGraph(graph);
+    this.checkInput();
+    this.graph = this.readInput();
     this.runtime = createRuntime(this.graph, gltf, {
       validate: false,
       onPointerSet: (pointer, value) => {
@@ -122,8 +132,27 @@ export class InteractivityRuntime {
       },
       binary,
       buffers: options.buffers,
-      objectModelExtensions: options.objectModelExtensions
+      objectModelExtensions: options.objectModelExtensions,
+      staticGraph: options.staticGraph
     });
+    this.buildEventIndex();
+  }
+
+  // Call after editing the graph object that was passed to the constructor: it
+  // is validated again (unless `validate: false`), read again, and everything
+  // derived from it is rebuilt. Throws InteractivityValidationError if the
+  // edited graph is invalid; the runtime's indices are then left as they were.
+  // Run-time state is kept (see notifyGraphChanged in interpreter.ts). Call it
+  // between ticks, not from inside a host callback. In static
+  // graph mode this is the only way an edit may be made; in the default mode it
+  // is how added or removed nodes reach the runtime, which holds its own copy
+  // of the node list.
+  notifyGraphChanged() {
+    this.checkInput();
+    const graph = this.readInput();
+    this.runtime.graph = graph;
+    this.graph = graph;
+    notifyGraphChanged(this.runtime);
     this.buildEventIndex();
   }
 

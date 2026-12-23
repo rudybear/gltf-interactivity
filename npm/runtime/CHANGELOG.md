@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- New option `staticGraph` (`createRuntime`, `new InteractivityRuntime`; default `false`) and `notifyGraphChanged` (function for a `RuntimeGraph`, method of `InteractivityRuntime`): a host that promises to announce graph edits spares the interpreter the scan of all nodes on every tick. Without the option nothing changes: in-place edits of the graph are followed at once.
+
 ## 0.3.3 - 2026-12-04
 
 - `pointer/interpolate` slerped any pointer whose path ends in `/rotation`, including the FLOAT `KHR_texture_transform/rotation`, so it never followed the linear W->V line. Slerp now applies only to a float4 quaternion rotation; a float rotation interpolates linearly. Same fix in every compiled engine (TS, Lua, Python, C#, GDScript). Found by gltf-cts.

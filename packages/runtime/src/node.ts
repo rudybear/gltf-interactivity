@@ -47,10 +47,10 @@ function readGlb(filePath: string): { json: any; bin: Buffer | null } {
   return { json: JSON.parse(jsonChunk.toString("utf8")), bin: binChunk };
 }
 
-export function createRuntimeFromGlbFile(glbPath: string, options: { activeCamera?: ActiveCamera | null } = {}): RuntimeGraph {
+export function createRuntimeFromGlbFile(glbPath: string, options: { activeCamera?: ActiveCamera | null; staticGraph?: boolean } = {}): RuntimeGraph {
   const { json: gltf, bin } = readGlb(glbPath);
   const graph = resolveGraph(gltf);
-  return createRuntime(graph, gltf, { binary: bin ?? undefined, activeCamera: options.activeCamera });
+  return createRuntime(graph, gltf, { binary: bin ?? undefined, activeCamera: options.activeCamera, staticGraph: options.staticGraph });
 }
 
 // F10: the InteractivityRuntime (host.ts) sibling of createRuntimeFromGlbFile
@@ -60,10 +60,10 @@ export function createRuntimeFromGlbFile(glbPath: string, options: { activeCamer
 // judgeInteractionTest), which drive fireSelect/fireHoverIn/fireHoverOut —
 // capabilities the bare RuntimeGraph + interp-adapter.ts's EngineLike don't
 // have (see host.ts's asEngineLike() for the bridge to EngineInteractive).
-export function createInteractivityRuntimeFromGlbFile(glbPath: string): InteractivityRuntime {
+export function createInteractivityRuntimeFromGlbFile(glbPath: string, options: { staticGraph?: boolean } = {}): InteractivityRuntime {
   const { json: gltf, bin } = readGlb(glbPath);
   const graph = resolveGraph(gltf);
-  return new InteractivityRuntime(graph, gltf, bin ?? undefined);
+  return new InteractivityRuntime(graph, gltf, bin ?? undefined, options);
 }
 
 // Follows the official protocol from glTF-Test-Assets-Interactivity. Thin

@@ -4,11 +4,16 @@
 // RuntimeGraph and drives it through judgeTest via the EngineLike adapter —
 // the "All N tests passed." result is unchanged, which is the proof the
 // refactor didn't alter interpreter behavior).
+//
+// `--static-graph` runs the same corpus with the interpreter's `staticGraph`
+// option on (docs/design/static-graph-mode.md); `pnpm conf:interp-static`.
 import fs from "node:fs";
 import { createRuntimeFromGlbFile } from "@gltfi/runtime/node";
 import { loadTestAssets } from "./assets.js";
 import { interpEngineFromRuntime } from "./interp-adapter.js";
 import { CONFORMANCE_ACTIVE_CAMERA, judgeTest, type TestJson } from "./protocol.js";
+
+const staticGraph = process.argv.includes("--static-graph");
 
 function main() {
   const assets = loadTestAssets();
@@ -17,7 +22,7 @@ function main() {
     let result;
     try {
       const testJson = JSON.parse(fs.readFileSync(asset.testPath, "utf8")) as TestJson;
-      result = judgeTest(() => interpEngineFromRuntime(createRuntimeFromGlbFile(asset.glbPath, { activeCamera: CONFORMANCE_ACTIVE_CAMERA })), testJson);
+      result = judgeTest(() => interpEngineFromRuntime(createRuntimeFromGlbFile(asset.glbPath, { activeCamera: CONFORMANCE_ACTIVE_CAMERA, staticGraph })), testJson);
     } catch (err) {
       result = { ok: false, failures: [`runner crash: ${err instanceof Error ? err.message : String(err)}`] };
     }

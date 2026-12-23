@@ -151,6 +151,10 @@ export type RuntimeGraph = {
   // @gltfi/kernel ObjectModelRegistry); consulted after the built-in table.
   objectModelExtensions: ObjectModelRegistry;
   eventReceivers: Map<number, number[]>;
+  // Static graph mode only (createRuntime option `staticGraph`): the
+  // event/onTick node indices, ascending. Undefined in the default mode, where
+  // every tick looks at all nodes. Rebuilt by notifyGraphChanged.
+  onTickNodes?: number[];
   randomState: number;
   stoppedEvents: Set<string>;
   // Event refs ("event:onSelect", ...) whose bubbling to ancestor chain levels
@@ -2856,6 +2860,64 @@ export function compareValues(expected: Array<number | boolean>, actual: Value, 
     });
 }
 
+function initialVariable(graph: Graph, index: number): Value {
+  const variable = graph.variables[index];
+  const signature = graph.types[variable.type]?.signature ?? "float";
+  if (!Array.isArray(variable.value)) {
+    return defaultValue(signature);
+  }
+  return toValue(signature, variable.value);
+}
+
+// event index -> indices of the event/receive nodes listening to it, ascending.
+function indexEventReceivers(graph: Graph): Map<number, number[]> {
+  const eventReceivers = new Map<number, number[]>();
+  graph.nodes.forEach((node, index) => {
+    const op = graph.declarations[node.declaration]?.op ?? "";
+    if (op === "event/receive") {
+      const eventIndex = getConfigValue(node, "event") as number | undefined;
+      if (eventIndex !== undefined) {
+        const list = eventReceivers.get(eventIndex) ?? [];
+        list.push(index);
+        eventReceivers.set(eventIndex, list);
+      }
+    }
+  });
+  return eventReceivers;
+}
+
+function listOnTickNodes(graph: Graph): number[] {
+  const list: number[] = [];
+  graph.nodes.forEach((node, index) => {
+    if ((graph.declarations[node.declaration]?.op ?? "") === "event/onTick") {
+      list.push(index);
+    }
+  });
+  return list;
+}
+
+// Tells the runtime that `runtime.graph` was edited (or replaced): everything
+// derived from the graph is rebuilt before this returns. The runtime cannot
+// notice such an edit by itself, because a graph is plain objects and arrays.
+// Required after every edit in static graph mode; in the default mode it is
+// needed only for what is derived once in both modes (event/receive nodes, the
+// value of an added variable). See docs/design/static-graph-mode.md.
+//
+// Run-time state is kept: variables that exist keep their current values (ones
+// added at the end of graph.variables get their initial value), and node state,
+// delays and interpolations stay attached to the node INDEX they belong to.
+// Call it between ticks, not from inside a host callback of a running flow.
+export function notifyGraphChanged(runtime: RuntimeGraph): void {
+  const { graph } = runtime;
+  // Everything that can throw (a malformed node) comes before the first change.
+  const eventReceivers = indexEventReceivers(graph);
+  const onTickNodes = runtime.onTickNodes ? listOnTickNodes(graph) : undefined;
+  const added = graph.variables.slice(runtime.variables.length).map((_, i) => initialVariable(graph, runtime.variables.length + i));
+  runtime.eventReceivers = eventReceivers;
+  runtime.onTickNodes = onTickNodes;
+  runtime.variables.push(...added);
+}
+
 export function createRuntime(
   inputGraph: Partial<Graph>,
   gltf: any,
@@ -2883,6 +2945,14 @@ export function createRuntime(
     // only the built-in table (plus anything registered into the kernel's
     // default registry) is valid. See object-model-table.ts.
     objectModelExtensions?: ObjectModelExtensions | null;
+    // Static graph mode (default false). By default the graph is live: an
+    // in-place edit of runtime.graph is seen by the next node or tick that
+    // reads it. `true` is a promise by the host not to edit the graph
+    // (nodes, declarations, types, events) without calling
+    // notifyGraphChanged(runtime) afterwards; in exchange the runtime may work
+    // from data it derived from the graph once. Behaviour is the same in both
+    // modes as long as the promise is kept. See docs/design/static-graph-mode.md.
+    staticGraph?: boolean;
   } = {}
 ): RuntimeGraph {
   if (options.validate !== false) {
@@ -2891,25 +2961,6 @@ export function createRuntime(
   // The normalized copy carries `[]` for absent arrays (illegal on the wire),
   // so mark it as validated for downstream consumers (e.g. importGraph).
   const graph = markGraphValidated(normalizeGraph(inputGraph));
-  const variables = graph.variables.map((variable) => {
-    const signature = graph.types[variable.type]?.signature ?? "float";
-    if (!Array.isArray(variable.value)) {
-      return defaultValue(signature);
-    }
-    return toValue(signature, variable.value);
-  });
-  const eventReceivers = new Map<number, number[]>();
-  graph.nodes.forEach((node, index) => {
-    const op = graph.declarations[node.declaration]?.op ?? "";
-    if (op === "event/receive") {
-      const eventIndex = getConfigValue(node, "event") as number | undefined;
-      if (eventIndex !== undefined) {
-        const list = eventReceivers.get(eventIndex) ?? [];
-        list.push(index);
-        eventReceivers.set(eventIndex, list);
-      }
-    }
-  });
   let glbBin: DataView | null = null;
   const binary = options.binary;
   if (binary instanceof ArrayBuffer) {
@@ -2927,7 +2978,7 @@ export function createRuntime(
   const scheduler = createScheduler<FlowCont>(makeSchedulerEffects(runtime));
   Object.assign(runtime, {
     graph,
-    variables,
+    variables: graph.variables.map((_, index) => initialVariable(graph, index)),
     nodeStates: new Map(),
     nodeOutputs: new Map(),
     eventPayloads: new Map(),
@@ -2948,7 +2999,8 @@ export function createRuntime(
     glbBin,
     buffers: bufferViewsOf(options.buffers),
     objectModelExtensions: toObjectModelRegistry(options.objectModelExtensions),
-    eventReceivers,
+    eventReceivers: indexEventReceivers(graph),
+    onTickNodes: options.staticGraph ? listOnTickNodes(graph) : undefined,
     randomState: 123456789,
     stoppedEvents: new Set(),
     propagationStopped: new Set(),
@@ -2964,7 +3016,6 @@ export function createRuntime(
 // reference (see createRuntime) — every function here is only ever invoked
 // after createRuntime has fully populated it.
 function makeSchedulerEffects(runtime: RuntimeGraph): SchedulerEffects<FlowCont> {
-  const tickIndex: OnTickIndex = { nodes: undefined, nodeCount: 0, ops: [], list: [] };
   return {
     fireFlow(cont) {
       cont();
@@ -2987,62 +3038,22 @@ function makeSchedulerEffects(runtime: RuntimeGraph): SchedulerEffects<FlowCont>
       runtime.variables[variableIndex] = value;
     },
     onTickPhase() {
-      // Activates every event/onTick node in node order. The list is kept
-      // between ticks instead of scanning all nodes every tick (see
-      // onTickNodeList). The loop runs over the list as it was when the
-      // phase began.
-      const list = onTickNodeList(runtime, tickIndex);
-      for (let i = 0; i < list.length; i += 1) {
-        executeFlow(runtime, list[i]);
+      // Static graph mode: the remembered nodes (the list as it was when the
+      // phase began), in the order the scan below would visit them.
+      const list = runtime.onTickNodes;
+      if (list) {
+        for (let i = 0; i < list.length; i += 1) {
+          executeFlow(runtime, list[i]);
+        }
+        return;
       }
+      runtime.graph.nodes.forEach((node, index) => {
+        if ((runtime.graph.declarations[node.declaration]?.op ?? "") === "event/onTick") {
+          executeFlow(runtime, index);
+        }
+      });
     }
   };
-}
-
-// The event/onTick nodes of a graph, remembered between ticks: scanning every
-// node on every tick cost more than running the handlers of a small scene
-// (docs/design/interpreter-ontick-index.md).
-type OnTickIndex = {
-  // the nodes array the list was built from, and its length at that time
-  nodes: GraphNode[] | undefined;
-  nodeCount: number;
-  // `op` of every declaration at that time
-  ops: Array<string | undefined>;
-  list: number[];
-};
-
-// Returns the indices of the event/onTick nodes in ascending order: what the
-// per-tick scan visited. The remembered list is reused only while the `nodes`
-// array, its length, and the number and `op` of the declarations are what
-// they were when it was built; otherwise it is rebuilt, so replacing
-// runtime.graph or its arrays, adding or removing nodes and changing a
-// declaration's op are all followed on the next tick. NOT followed: an edit
-// inside the same `nodes` array that keeps its length, i.e. assigning another
-// node object to a slot or changing a node's `declaration` index in place
-// (seeing those would need the full scan again). The runtime already treats
-// the graph as fixed in this respect: event/receive nodes are indexed once in
-// createRuntime.
-function onTickNodeList(runtime: RuntimeGraph, index: OnTickIndex): number[] {
-  const nodes = runtime.graph.nodes;
-  const declarations = runtime.graph.declarations;
-  let fresh = index.nodes === nodes && index.nodeCount === nodes.length && index.ops.length === declarations.length;
-  for (let i = 0; fresh && i < declarations.length; i += 1) {
-    fresh = declarations[i]?.op === index.ops[i];
-  }
-  if (!fresh) {
-    const list: number[] = [];
-    nodes.forEach((node, nodeIndex) => {
-      if ((declarations[node.declaration]?.op ?? "") === "event/onTick") {
-        list.push(nodeIndex);
-      }
-    });
-    // only remembered once the scan went through (a malformed node throws every tick, as before)
-    index.nodes = nodes;
-    index.nodeCount = nodes.length;
-    index.ops = declarations.map((declaration) => declaration?.op);
-    index.list = list;
-  }
-  return index.list;
 }
 
 // Follows the official protocol from glTF-Test-Assets-Interactivity: run the
