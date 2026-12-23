@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `equivalentGraphs` (`gltfi verify-equal`): outputs of `flow/sequence` and `flow/multiGate` are compared in the spec's Socket Order (UTF-16 code units of the ids). It used numeric order, so `"0"`..`"10"` passed for `"00"`..`"10"`, and it ignored sequence outputs with non-numeric ids.
+
 ## 0.5.1 - 2026-12-03
 
 - `@gltfi/ir`: a multi-variable `variable/set` imports with simultaneous semantics (spec l.3754-3760: every input is captured in a temporary before the first assignment) and a run of such assignments exports back to ONE multi-variable `variable/set` node; pointer template parameter ids are decoded (`[my~1index]` is the socket `my/index`) and re-encoded by `formatPointerTemplate`.

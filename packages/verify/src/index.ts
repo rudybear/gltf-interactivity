@@ -89,18 +89,13 @@ function normSocket(key: string): string {
   return /^\d+$/.test(key) ? String(Number(key)) : key;
 }
 
-// flow/sequence's ordered output sockets show up under two different naming
-// conventions across the corpus: plain decimal ("0","1",...) — what
-// @gltfi/ir/export.ts synthesizes — and the zero-padded "sNNN" form used by
-// some authoring tools in the wild (e.g. "s000","s001","s002"). Both name
-// the same thing (the Nth branch to fire, in order), so chainSteps below
-// needs to recognize either spelling; returns null for keys that are
-// neither (a flow/sequence node should not have any).
-function sequenceSocketIndex(key: string): number | null {
-  if (/^\d+$/.test(key)) return Number(key);
-  const m = /^s(\d+)$/.exec(key);
-  return m ? Number(m[1]) : null;
-}
+// Output flow sockets of flow/sequence and flow/multiGate carry any id; what
+// counts is their rank in the spec's Socket Order (ascending UTF-16 code
+// units), which is what the interpreter and the importer use. The normalized
+// graph names them by that rank, so "0","1",.. (exportGraph), "000","001",..
+// and "s000","s001",.. (authoring tools) compare equal, while "0".."10"
+// without padding, where "10" runs before "2", does not pass for "00".."10".
+const RANKED_FLOW_OPS = new Set(["flow/sequence", "flow/multiGate"]);
 
 // JSON.stringify collapses NaN/Infinity/-Infinity to `null`, which would
 // make e.g. [NaN,2,3] and [Infinity,2,3] compare equal here — see
@@ -278,9 +273,14 @@ export function normalizeGraph(graph: VGraph): NormalizedGraph {
         return [normSocket(socket), isDefaultLiteral(signature, data) ? `${key}:default` : key];
       })
       .sort((a, b) => a[0].localeCompare(b[0]));
-    const flows = Object.entries(node.flows ?? {})
-      .map(([socket, f]): [string, number] => [normSocket(socket), f.node])
-      .sort((a, b) => a[0].localeCompare(b[0]));
+    const nodeFlows = node.flows ?? {};
+    const flows = RANKED_FLOW_OPS.has(op)
+      ? Object.keys(nodeFlows)
+          .sort()
+          .map((socket, rank): [string, number] => [String(rank), nodeFlows[socket].node])
+      : Object.entries(nodeFlows)
+          .map(([socket, f]): [string, number] => [normSocket(socket), f.node])
+          .sort((a, b) => a[0].localeCompare(b[0]));
     return { op, config: canonicalConfig(graph, op, node, pointerResolution?.resolvedPointer), values, flows };
   });
   return { graph, nodes };
@@ -321,11 +321,7 @@ export function equivalentGraphs(a: VGraph, b: VGraph): EquivalenceResult {
       const normNode: NormalizedNode | undefined = ng.nodes[current];
       if (!normNode) break;
       if (normNode.op === "flow/sequence") {
-        const targets: number[] = normNode.flows
-          .filter((entry: [string, number]) => sequenceSocketIndex(entry[0]) !== null)
-          .sort((x: [string, number], y: [string, number]) => sequenceSocketIndex(x[0])! - sequenceSocketIndex(y[0])!)
-          .map((entry: [string, number]) => entry[1]);
-        for (const target of targets) {
+        for (const [, target] of normNode.flows) { // already in activation order, see RANKED_FLOW_OPS
           steps.push(...chainSteps(ng, target));
         }
         current = undefined;
@@ -414,16 +410,11 @@ export function equivalentGraphs(a: VGraph, b: VGraph): EquivalenceResult {
     if (nodeA.flows.length === 1 && nodeA.flows[0][0] === "out" && nodeB.flows.length === 1 && nodeB.flows[0][0] === "out") {
       return null;
     }
-    // flow/multiGate's output sockets are "fully dynamic" (see
-    // registry.ts): @gltfi/runtime picks which one fires by rank —
-    // `Object.keys(node.flows).sort()[index]`, not by the sockets' literal
-    // key text — so two independently-authored/exported multiGate nodes
-    // can legitimately use different key spellings for "the Nth gate" (see
-    // e.g. zero-padded "001"/"004"/"008" vs plain "0"/"1"/"2" in the
-    // corpus) as long as the rank order of targets matches.
+    // flow/multiGate: the flows are in rank order already (RANKED_FLOW_OPS), so
+    // two graphs may spell "the Nth gate" differently.
     if (nodeA.op === "flow/multiGate" && nodeB.op === "flow/multiGate") {
-      const rankedA = [...nodeA.flows].sort((x, y) => Number(x[0]) - Number(y[0]));
-      const rankedB = [...nodeB.flows].sort((x, y) => Number(x[0]) - Number(y[0]));
+      const rankedA = nodeA.flows;
+      const rankedB = nodeB.flows;
       if (rankedA.length !== rankedB.length) {
         return `${path}: flow/multiGate output count differs (${rankedA.length} vs ${rankedB.length}) at a:${ai} vs b:${bi}`;
       }

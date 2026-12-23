@@ -175,7 +175,8 @@ export default createEngine((rt) => {
 
 ## Equivalence (packages/verify)
 
-Normalizer: canonical declaration order, zero-padded socket ids, collapse
+Normalizer: canonical declaration order, sequence/multiGate outputs named by their
+rank in the spec's Socket Order (UTF-16 code units, so "10" before "2"), collapse
 sequence-vs-chained-out equivalence, renumber nodes by canonical topo order with
 stable structural keys. Equivalence checker: match handlers by (op, config),
 parallel flow-tree walk + value-DAG hash compare; report first divergence path.
