@@ -1,0 +1,67 @@
+{
+  "glbFileName": "flow_sequence_order.glb",
+  "name": "gltf21/flow_sequence_order",
+  "tests": [
+    {
+      "name": "gltf21/flow_sequence_order",
+      "description": "",
+      "entryPoints": [],
+      "subTests": [
+        {
+          "name": "12 outputs named 0 to 11: 10 and 11 run before 2",
+          "resultVarId": 2,
+          "successResultVarId": 2,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "12 zero-padded outputs run in numeric order",
+          "resultVarId": 5,
+          "successResultVarId": 5,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "30 zero-padded outputs",
+          "resultVarId": 8,
+          "successResultVarId": 8,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "mixed widths and names",
+          "resultVarId": 11,
+          "successResultVarId": 11,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "sequences nested in sequences",
+          "resultVarId": 14,
+          "successResultVarId": 14,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        },
+        {
+          "name": "a sequence entered twice runs twice",
+          "resultVarId": 18,
+          "successResultVarId": 18,
+          "resultVarType": "bool",
+          "expectedResultValue": [
+            true
+          ]
+        }
+      ]
+    }
+  ]
+}

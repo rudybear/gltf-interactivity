@@ -77,6 +77,13 @@
     }
   },
   {
+    "name": "gltf21/flow_sequence_order",
+    "variants": {
+      "glTF-Binary": "flow_sequence_order.glb",
+      "test-Json": "flow_sequence_order.json"
+    }
+  },
+  {
     "name": "gltf21/spec_deviations",
     "variants": {
       "glTF-Binary": "spec_deviations.glb",

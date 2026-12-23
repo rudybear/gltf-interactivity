@@ -1169,6 +1169,77 @@ function specDeviationsGraph() {
   });
 }
 
+// ---------------------------------------------------------------------------
+// flow/sequence with any number of outputs (Specification.adoc "Sequence" and
+// "Socket Order"): outputs run one after another in ascending order of the
+// UTF-16 code units of their ids. `order` lists the ids in the order they must
+// run; the JSON gets them in reverse so that nothing passes by accident.
+// ---------------------------------------------------------------------------
+function sequenceOrderGraph() {
+  return makeGraph((g) => {
+    const I = (v) => g.lit("int", v);
+    const read = (id) => g.out(g.node("variable/get", { config: { variable: id } }));
+    const set = (id, value) => g.node("variable/set", { config: { variables: [id] }, values: { [id]: value } });
+    // `body(entry, step)` wires a flow tree to `entry`; step(rank) makes a node
+    // that must be the rank-th to run. Passes if `count` steps ran, in order.
+    const ordered = (name, count, body) => {
+      const n = g.variable(`Steps_${name}`, "int", 0);
+      const ok = g.variable(`InOrder_${name}`, "bool", true);
+      const step = (rank) => {
+        const check = set(ok, g.and([read(ok), g.bin("math/eq", read(n), I(rank))]));
+        g.link({ node: check, socket: "out" }, set(n, g.bin("math/add", read(n), I(1))));
+        return check;
+      };
+      const split = g.node("flow/sequence");
+      g.push(split);
+      body({ node: split, socket: "0" }, step);
+      g.tails = [{ node: split, socket: "1" }];
+      g.pass(name, g.and([read(ok), g.bin("math/eq", read(n), I(count))]));
+    };
+    const flat = (name, order) =>
+      ordered(name, order.length, (entry, step) => {
+        const seq = g.node("flow/sequence");
+        g.link(entry, seq);
+        for (let rank = order.length - 1; rank >= 0; rank -= 1) g.link({ node: seq, socket: order[rank] }, step(rank));
+      });
+    flat("12 outputs named 0 to 11: 10 and 11 run before 2", ["0", "1", "10", "11", "2", "3", "4", "5", "6", "7", "8", "9"]);
+    flat("12 zero-padded outputs run in numeric order", ["00", "01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11"]);
+    flat("30 zero-padded outputs", Array.from({ length: 30 }, (_, i) => String(i).padStart(2, "0")));
+    flat("mixed widths and names", ["01", "1", "A", "B", "_", "a", "a0", "aa", "b", "in", "\u00e9", "\u{1F855}", "\uFFFD"]);
+    ordered("sequences nested in sequences", 6, (entry, step) => {
+      const [a, b, c, d] = [0, 1, 2, 3].map(() => g.node("flow/sequence"));
+      g.link(entry, a);
+      g.link({ node: a, socket: "0" }, b);
+      g.link({ node: a, socket: "2" }, c);
+      g.link({ node: c, socket: "1" }, d);
+      const at = [[b, "0"], [b, "1"], [a, "1"], [c, "0"], [d, "0"], [d, "1"]];
+      at.forEach(([node, socket], rank) => g.link({ node, socket }, step(rank)));
+    });
+    // one inner sequence entered from two outputs runs twice: 1, 2, then 3,
+    // then 1, 2 again (kept as decimal digits)
+    ordered("a sequence entered twice runs twice", 5, (entry) => {
+      const log = g.variable("Log_twice", "int", 0);
+      const n = g.vars.findIndex((v) => v.name === "Steps_a sequence entered twice runs twice");
+      const ok = g.vars.findIndex((v) => v.name === "InOrder_a sequence entered twice runs twice");
+      const digit = (d) => {
+        const w = set(log, g.bin("math/add", g.bin("math/mul", read(log), I(10)), I(d)));
+        const c = set(n, g.bin("math/add", read(n), I(1)));
+        g.link({ node: w, socket: "out" }, c);
+        return { first: w, last: c };
+      };
+      const outer = g.node("flow/sequence");
+      const inner = g.node("flow/sequence");
+      g.link(entry, outer);
+      g.link({ node: outer, socket: "0" }, inner);
+      g.link({ node: outer, socket: "1" }, digit(3).first);
+      g.link({ node: outer, socket: "2" }, inner);
+      g.link({ node: inner, socket: "0" }, digit(1).first);
+      g.link({ node: inner, socket: "1" }, digit(2).first);
+      g.link({ node: outer, socket: "3" }, set(ok, g.bin("math/eq", read(log), I(12312))));
+    });
+  });
+}
+
 function specDeviationsAsset() {
   return pointerAsset({ version: "2.0" }, specDeviationsGraph(), {
     shapes: undefined,
@@ -1192,6 +1263,7 @@ const SUITE = [
   { name: "math_inverse_edges", ...pointerAsset({ version: "2.0" }, inverseGraph()) },
   { name: "math_degenerate_inputs", ...pointerAsset({ version: "2.0" }, degenerateGraph()) },
   { name: "flow_default_socket", ...pointerAsset({ version: "2.0" }, flowDefaultGraph()) },
+  { name: "flow_sequence_order", ...pointerAsset({ version: "2.0" }, sequenceOrderGraph()) },
   { name: "spec_deviations", ...specDeviationsAsset() },
   { name: "om_pointers", ...omPointersAsset({ version: "2.0" }) },
   { name: "om_animation_pointer", ...omAnimationAsset({ version: "2.0" }) }
