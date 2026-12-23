@@ -429,12 +429,71 @@ function toIndex(value: unknown): number {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : 0;
 }
-function evaluateValue(runtime: RuntimeGraph, nodeId: number, socket: string, stack: Set<string>): Value {
-  const key = `${nodeId}:${socket}`;
-  if (stack.has(key)) {
+// Cycle guard of value evaluation: the (node, socket) pairs whose evaluation is
+// in progress for the flow node being executed. A value that is requested
+// again while it is still being computed reads as the float default.
+//
+// This used to be a `Set<string>` of `${nodeId}:${socket}` keys, created per
+// flow node and added to / deleted from per evaluation. It is the same guard
+// without the per-evaluation string and hash work
+// (docs/design/interpreter-cycle-guard.md):
+//
+// - the pairs in progress are EVAL_IDS/EVAL_SOCKETS[0 .. depth). `depth` is
+//   not stored anywhere: it is passed down by value (the `stack` argument of
+//   getInput & co. is the depth of the next evaluation, 0 at a flow node), so
+//   nothing has to be undone when an evaluation returns or throws, and slots
+//   at or above the current depth are never read;
+// - a pair can only already be in progress if some step between it and the
+//   top went to a node index that is NOT lower than the index it came from
+//   (indices that strictly decrease never repeat). EVAL_NOT_LOWER[i] counts
+//   such steps among entries 0..i. While that count is 0 and the new step
+//   also goes to a lower index, the pair cannot be present and nothing is
+//   searched. Valid graphs only have such steps: value links point backward.
+//   Everything else takes a search that compares the very keys the Set held.
+//
+// The arrays are shared by all runtimes of the realm. That is sound because
+// evaluation is synchronous and never activates a flow node or calls the
+// host, so two evaluations are never in progress at the same time.
+type EvalDepth = number;
+const EVAL_IDS: number[] = [];
+const EVAL_SOCKETS: string[] = [];
+const EVAL_NOT_LOWER: number[] = [];
+
+// Enters the evaluation of (nodeId, socket) at `depth`. Returns the depth for
+// that evaluation's own input reads, or -1 when the pair is already in
+// progress (a cycle). Kept out of evaluateValue so that function's stack frame
+// does not grow: deep value chains recurse through it.
+function evalEnter(depth: EvalDepth, nodeId: number, socket: string): EvalDepth {
+  // `lower`: this step goes from the pair on top to a lower node index. A flow
+  // node's own input (depth 0) is not a step and has nothing to collide with.
+  let lower = true;
+  let notLower = 0;
+  if (depth > 0) {
+    const from = EVAL_IDS[depth - 1];
+    lower = typeof nodeId === "number" && typeof from === "number" && nodeId < from;
+    notLower = EVAL_NOT_LOWER[depth - 1];
+    if (!lower || notLower > 0) {
+      const key = `${nodeId}:${socket}`;
+      for (let i = 0; i < depth; i += 1) {
+        if (`${EVAL_IDS[i]}:${EVAL_SOCKETS[i]}` === key) {
+          return -1;
+        }
+      }
+    }
+  }
+  EVAL_IDS[depth] = nodeId;
+  EVAL_SOCKETS[depth] = socket;
+  EVAL_NOT_LOWER[depth] = lower ? notLower : notLower + 1;
+  return depth + 1;
+}
+
+// `stack` arrives as this evaluation's depth and becomes the depth its own
+// input reads pass on (every getInput(..., stack) below).
+function evaluateValue(runtime: RuntimeGraph, nodeId: number, socket: string, stack: EvalDepth): Value {
+  stack = evalEnter(stack, nodeId, socket);
+  if (stack < 0) {
     return defaultValue("float");
   }
-  stack.add(key);
   const node = runtime.graph.nodes[nodeId];
   const op = runtime.graph.declarations[node.declaration]?.op ?? "";
   const cached = getOutputCached(runtime, nodeId, socket);
@@ -449,7 +508,6 @@ function evaluateValue(runtime: RuntimeGraph, nodeId: number, socket: string, st
       && op !== "event/onHoverIn"
       && op !== "event/onHoverOut"
     ) {
-      stack.delete(key);
       return cached;
     }
   }
@@ -1343,11 +1401,10 @@ function evaluateValue(runtime: RuntimeGraph, nodeId: number, socket: string, st
     result = existing;
   }
   setOutput(runtime, nodeId, socket, result);
-  stack.delete(key);
   return result;
 }
 
-function getInput(runtime: RuntimeGraph, nodeId: number, socket: string, stack: Set<string>): Value {
+function getInput(runtime: RuntimeGraph, nodeId: number, socket: string, stack: EvalDepth): Value {
   const node = runtime.graph.nodes[nodeId];
   const entry = getNodeValue(runtime.graph, node, socket);
   if (!entry) {
@@ -1359,7 +1416,7 @@ function getInput(runtime: RuntimeGraph, nodeId: number, socket: string, stack: 
   return entry;
 }
 
-function getInputOptional(runtime: RuntimeGraph, nodeId: number, socket: string, stack: Set<string>): Value | null {
+function getInputOptional(runtime: RuntimeGraph, nodeId: number, socket: string, stack: EvalDepth): Value | null {
   const node = runtime.graph.nodes[nodeId];
   const entry = getNodeValue(runtime.graph, node, socket);
   if (!entry) {
@@ -1948,7 +2005,7 @@ function parseAnimationRef(runtime: RuntimeGraph, input: Value): number | null {
   return runtime.gltf?.animations?.[index] ? index : null;
 }
 
-function handlePointerInterpolate(runtime: RuntimeGraph, nodeId: number, stack: Set<string>): boolean {
+function handlePointerInterpolate(runtime: RuntimeGraph, nodeId: number, stack: EvalDepth): boolean {
   const node = runtime.graph.nodes[nodeId];
   const pointer = getConfigValue(node, "pointer") as string | undefined;
   if (!pointer) {
@@ -2008,7 +2065,7 @@ function handlePointerInterpolate(runtime: RuntimeGraph, nodeId: number, stack: 
   return true;
 }
 
-function handlePointerGet(runtime: RuntimeGraph, nodeId: number, stack: Set<string>) {
+function handlePointerGet(runtime: RuntimeGraph, nodeId: number, stack: EvalDepth) {
   const node = runtime.graph.nodes[nodeId];
   const pointer = getConfigValue(node, "pointer") as string | undefined;
   if (!pointer) {
@@ -2085,7 +2142,7 @@ function handlePointerGet(runtime: RuntimeGraph, nodeId: number, stack: Set<stri
   return { value: toValue(signature, normalizedValue.map((item) => item ?? 0)), isValid: true };
 }
 
-function handlePointerSet(runtime: RuntimeGraph, nodeId: number, stack: Set<string>): boolean {
+function handlePointerSet(runtime: RuntimeGraph, nodeId: number, stack: EvalDepth): boolean {
   const node = runtime.graph.nodes[nodeId];
   const pointer = getConfigValue(node, "pointer") as string | undefined;
   if (!pointer) {
@@ -2252,7 +2309,7 @@ function executeNodeFlow(runtime: RuntimeGraph, nodeId: number, socket: string |
   }
   const node = runtime.graph.nodes[nodeId];
   const op = runtime.graph.declarations[node.declaration]?.op ?? "";
-  const stack = new Set<string>();
+  const stack: EvalDepth = 0; // every flow node starts with an empty cycle guard
 
   // Spec (L5412-L5415): a flow that targets an input flow socket the node does
   // not have does not activate the node. Event roots are activated by the

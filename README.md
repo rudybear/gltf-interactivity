@@ -135,6 +135,7 @@ node packages/conformance/dist/fuzz.js --seed 42 --count 500
 - [docs/design/asset-editing.md](docs/design/asset-editing.md) — `gltfi extract`/`gltfi apply`'s byte-preserving splice writer, the id round-trip contract, and the `compile --merge-into` deprecation note.
 - [docs/design/pointer-string-memo.md](docs/design/pointer-string-memo.md) — what the pointer read/write path memoizes (pure functions of the pointer text only) and why no write verdict is cached.
 - [docs/design/interpreter-value-cache-gc.md](docs/design/interpreter-value-cache-gc.md) — why the interpreter empties its per-flow-node value cache by replacing the Map instead of `clear()` (garbage-collector behaviour), and what a host can observe.
+- [docs/design/interpreter-cycle-guard.md](docs/design/interpreter-cycle-guard.md) — how the interpreter detects value cycles without building a Set of key strings per flow node, and why that is the same guard.
 - [docs/design/animation-playback.md](docs/design/animation-playback.md) — `animation/start|stop|stopAt` semantics per spec (infinite virtual timeline, state table, done-flow rules), the no-autoplay host rule, and this runtime's sampling gaps.
 - [docs/spec-feedback/khr-interactivity-animation.md](docs/spec-feedback/khr-interactivity-animation.md) — filing-ready issues for Khronos on the spec's animation control section (text defects, underspecification, design gaps).
 
