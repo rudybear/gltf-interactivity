@@ -391,6 +391,22 @@ function getOutputCached(runtime: RuntimeGraph, nodeId: number, socket: string) 
   return map.get(socket);
 }
 
+// Empties the per-flow-node value cache by REPLACING the Map, never by
+// Map.prototype.clear(). In V8, clear() allocates a new backing table and
+// leaves the old table pointing at it. Once one of those dead tables has been
+// promoted to the old generation it keeps its successor alive through every
+// young-generation collection, the successor gets promoted in turn, and so on:
+// each cleared table (with the cached Values it still references) is tenured
+// until the next full collection. Measured on a 1553-node graph: scavenges
+// took ~3 ms each instead of ~0.1 ms, a third of the whole tick time.
+// A fresh Map has nothing pointing forward to it, so garbage stays young.
+// See docs/design/interpreter-value-cache-gc.md.
+function clearNodeOutputs(runtime: RuntimeGraph) {
+  if (runtime.nodeOutputs.size > 0) {
+    runtime.nodeOutputs = new Map();
+  }
+}
+
 function setOutput(runtime: RuntimeGraph, nodeId: number, socket: string, value: Value) {
   let map = runtime.nodeOutputs.get(nodeId);
   if (!map) {
@@ -2230,7 +2246,7 @@ function flowCont(runtime: RuntimeGraph, flow: NodeRef | undefined): FlowCont | 
 
 function executeNodeFlow(runtime: RuntimeGraph, nodeId: number, socket: string | undefined, queue: Array<{ nodeId: number; socket: string }>) {
   socket ??= "in"; // belt and braces: queued continuations carry the link's `socket`, which may be omitted
-  runtime.nodeOutputs.clear();
+  clearNodeOutputs(runtime);
   if (runtime.trace) {
     runtime.trace.push(nodeId);
   }
@@ -2338,7 +2354,7 @@ function executeNodeFlow(runtime: RuntimeGraph, nodeId: number, socket: string |
       const completed = node.flows?.completed;
       let iterations = 0;
       while (iterations < 10000) {
-        runtime.nodeOutputs.clear();
+        clearNodeOutputs(runtime);
         const endIndex = Math.trunc(valueToNumberArray(getInput(runtime, nodeId, "endIndex", stack))[0] ?? 0);
         if (state.forIndex >= endIndex) {
           break;
@@ -2382,7 +2398,7 @@ function executeNodeFlow(runtime: RuntimeGraph, nodeId: number, socket: string |
       const completed = node.flows?.completed;
       let iterations = 0;
       while (iterations < 10000) {
-        runtime.nodeOutputs.clear();
+        clearNodeOutputs(runtime);
         const condition = Boolean(valueToNumberArray(getInput(runtime, nodeId, "condition", stack))[0]);
         if (!condition) {
           break;
@@ -2739,7 +2755,7 @@ function acceptsInputFlow(op: string, node: GraphNode, socket: string): boolean 
 }
 
 export function executeFlow(runtime: RuntimeGraph, nodeId: number, socket = "in") {
-  runtime.nodeOutputs.clear();
+  clearNodeOutputs(runtime);
   const queue: Array<{ nodeId: number; socket: string }> = [{ nodeId, socket }];
   while (queue.length > 0) {
     const item = queue.shift();
