@@ -27,26 +27,40 @@ Per-tick medians hide this, because the cost arrives as occasional long pauses.
 
 ## The change
 
-`clearNodeOutputs` assigns a new `Map` to `runtime.nodeOutputs` instead of calling `clear()`,
-and does nothing when the cache is already empty. A fresh Map has no predecessor pointing at
-it, so the discarded cache stays young and dies young.
+While no host has looked at the cache, `clearNodeOutputs` replaces the Map by a new one instead of
+calling `clear()`, and does nothing when it is already empty. A fresh Map has no predecessor
+pointing at it, so the discarded cache stays young and dies young.
 
 Nothing about *when* the cache is emptied changed: same four places, same order. Values are
 never kept longer or shared more widely than before.
 
 ## What a host can observe
 
-`RuntimeGraph.nodeOutputs` keeps its type but not its identity: it is a different `Map` after a
-flow node that evaluated something. Code that captured the Map object once and reads it later
-sees a stale cache; read `runtime.nodeOutputs` at the time of use. Nothing in this repository
-captured it.
+Nothing. `RuntimeGraph` is an exported type and `createRuntime` hands out the object, so a host
+may keep a reference to `runtime.nodeOutputs` and expect to see the live cache in it. (None that
+we know of does: this repository, gltf-studio, gltf-interactivity-three, gltf-interactivity-vscode
+and gltf-unwrapped were searched.) A first version of this change simply replaced the Map, which
+left such a reference stale. Now `nodeOutputs` is an accessor property, and the first read or
+assignment from outside marks the cache as *seen*: from that moment the same Map stays in place and
+is emptied with `clear()`, exactly as before the change. Replacing a Map nobody has a reference to
+cannot be noticed.
+
+So the saving needs no option and is not part of [static graph mode](static-graph-mode.md); a host
+that inspects the cache pays the old garbage-collection price and nothing else. A debugger or
+devtools that expands the runtime object counts as a read.
+
+The interpreter reaches the cache through a non-enumerable symbol property. A shallow copy
+(`{ ...runtime }`) carries `nodeOutputs` as a plain property and is adopted on first use, sharing
+the Map with the original as it did before.
 
 ## Tests
 
 `packages/runtime/test/value-cache.test.ts`: a value read twice by one flow node is computed
 once (observable through `math/random`); two flow nodes get independent values; loop iterations
-get independent values; the cache only ever holds the current flow node's values; the cache Map
-is never cleared in place.
+get independent values; the cache only ever holds the current flow node's values; an unseen cache
+is never cleared in place; a held, assigned, copied or mid-flow-read Map stays the live cache. All
+but the "never cleared in place" test also pass on the interpreter from before the change
+(commit 8e57102).
 
 ## Measurement
 

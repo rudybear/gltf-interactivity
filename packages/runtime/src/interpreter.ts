@@ -387,35 +387,76 @@ function getNodeValue(graph: Graph, node: GraphNode, key: string): Value | NodeR
   return toValue(signature, entry.value);
 }
 
+// The value cache of a runtime, as the interpreter itself uses it. `map` is what
+// a host sees as `runtime.nodeOutputs`. `seen` turns true, for good, the first
+// time anything outside these functions reads or assigns that property: from
+// then on somebody may hold the Map, so it has to stay the same object.
+type ValueCache = { map: RuntimeGraph["nodeOutputs"]; seen: boolean };
+const VALUE_CACHE = Symbol("valueCache");
+type WithValueCache = RuntimeGraph & { [VALUE_CACHE]?: ValueCache };
+
+// Makes `runtime.nodeOutputs` an accessor over a new ValueCache.
+function installValueCache(runtime: RuntimeGraph, map: RuntimeGraph["nodeOutputs"], seen: boolean): ValueCache {
+  const cache: ValueCache = { map, seen };
+  Object.defineProperty(runtime, VALUE_CACHE, { value: cache, enumerable: false, configurable: true });
+  Object.defineProperty(runtime, "nodeOutputs", {
+    enumerable: true,
+    configurable: true,
+    get() {
+      cache.seen = true;
+      return cache.map;
+    },
+    set(next: RuntimeGraph["nodeOutputs"]) {
+      cache.seen = true;
+      cache.map = next;
+    }
+  });
+  return cache;
+}
+
+// A RuntimeGraph that did not come from createRuntime (a host's `{ ...runtime }`)
+// has a plain `nodeOutputs` property, whose Map is in the host's hands.
+function valueCache(runtime: RuntimeGraph): ValueCache {
+  return (runtime as WithValueCache)[VALUE_CACHE] ?? installValueCache(runtime, runtime.nodeOutputs, true);
+}
+
 function getOutputCached(runtime: RuntimeGraph, nodeId: number, socket: string) {
-  const map = runtime.nodeOutputs.get(nodeId);
+  const map = valueCache(runtime).map.get(nodeId);
   if (!map) {
     return undefined;
   }
   return map.get(socket);
 }
 
-// Empties the per-flow-node value cache by REPLACING the Map, never by
-// Map.prototype.clear(). In V8, clear() allocates a new backing table and
-// leaves the old table pointing at it. Once one of those dead tables has been
-// promoted to the old generation it keeps its successor alive through every
-// young-generation collection, the successor gets promoted in turn, and so on:
-// each cleared table (with the cached Values it still references) is tenured
-// until the next full collection. Measured on a 1553-node graph: scavenges
-// took ~3 ms each instead of ~0.1 ms, a third of the whole tick time.
-// A fresh Map has nothing pointing forward to it, so garbage stays young.
+// Empties the per-flow-node value cache by REPLACING the Map, not by
+// Map.prototype.clear(), for as long as no host has looked at it. In V8,
+// clear() allocates a new backing table and leaves the old table pointing at
+// it. Once one of those dead tables has been promoted to the old generation it
+// keeps its successor alive through every young-generation collection, the
+// successor gets promoted in turn, and so on: each cleared table (with the
+// cached Values it still references) is tenured until the next full collection.
+// Measured on a 1553-node graph: scavenges took ~3 ms each instead of ~0.1 ms,
+// a third of the whole tick time. A fresh Map has nothing pointing forward to
+// it, so garbage stays young. A host that has read `runtime.nodeOutputs` keeps
+// a Map that is cleared in place, as it always was.
 // See docs/design/interpreter-value-cache-gc.md.
 function clearNodeOutputs(runtime: RuntimeGraph) {
-  if (runtime.nodeOutputs.size > 0) {
-    runtime.nodeOutputs = new Map();
+  const cache = valueCache(runtime);
+  if (cache.map.size > 0) {
+    if (cache.seen) {
+      cache.map.clear();
+    } else {
+      cache.map = new Map();
+    }
   }
 }
 
 function setOutput(runtime: RuntimeGraph, nodeId: number, socket: string, value: Value) {
-  let map = runtime.nodeOutputs.get(nodeId);
+  const outputs = valueCache(runtime).map;
+  let map = outputs.get(nodeId);
   if (!map) {
     map = new Map();
-    runtime.nodeOutputs.set(nodeId, map);
+    outputs.set(nodeId, map);
   }
   map.set(socket, value);
 }
@@ -2980,7 +3021,6 @@ export function createRuntime(
     graph,
     variables: graph.variables.map((_, index) => initialVariable(graph, index)),
     nodeStates: new Map(),
-    nodeOutputs: new Map(),
     eventPayloads: new Map(),
     pointerX: 0,
     pointerY: 0,
@@ -3006,7 +3046,8 @@ export function createRuntime(
     propagationStopped: new Set(),
     onPointerSet: options.onPointerSet,
     onDirty: options.onDirty
-  } satisfies RuntimeGraph);
+  } satisfies Omit<RuntimeGraph, "nodeOutputs">);
+  installValueCache(runtime, new Map(), false);
   return runtime;
 }
 

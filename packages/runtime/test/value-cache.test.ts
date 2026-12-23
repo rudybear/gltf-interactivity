@@ -1,5 +1,6 @@
 // The per-flow-node value cache (RuntimeGraph.nodeOutputs) is emptied by
-// replacing the Map, not by Map.prototype.clear() -- see
+// replacing the Map, not by Map.prototype.clear(), until a host looks at it;
+// from then on the host's Map stays the cache and is cleared in place -- see
 // docs/design/interpreter-value-cache-gc.md for why. These tests pin what
 // must NOT change with that: a value is shared inside one flow node and never
 // across two (spec value caching, observable through math/random), and the
@@ -88,49 +89,74 @@ describe("value cache: shared inside one flow node, never across flow nodes", ()
   });
 });
 
-describe("value cache: emptied by replacement, never cleared in place", () => {
-  it("Map.prototype.clear is never called on a cache Map, and a flow that evaluated values leaves a different Map", () => {
+// Counts Map.prototype.clear() calls on Maps that hold cached outputs (Map of Maps).
+function spyOnCacheClears(): { count: number } {
+  const seen = { count: 0 };
+  const original = Map.prototype.clear;
+  vi.spyOn(Map.prototype, "clear").mockImplementation(function (this: Map<unknown, unknown>) {
+    if (this.size > 0 && [...this.values()].every((v) => v instanceof Map)) {
+      seen.count += 1;
+    }
+    return original.call(this);
+  });
+  return seen;
+}
+
+describe("value cache: nobody looking, it is replaced and never cleared in place", () => {
+  it("Map.prototype.clear is not called on the cache of a runtime whose nodeOutputs was never read", () => {
     const runtime = createRuntime(twoSets, {});
-    const seen = new Set<unknown>([runtime.nodeOutputs]);
-    let current = runtime.nodeOutputs;
-    Object.defineProperty(runtime, "nodeOutputs", {
-      configurable: true,
-      get: () => current,
-      set: (map) => {
-        seen.add(map);
-        current = map;
-      }
-    });
-    const cleared: unknown[] = [];
-    const original = Map.prototype.clear;
-    vi.spyOn(Map.prototype, "clear").mockImplementation(function (this: Map<unknown, unknown>) {
-      if (seen.has(this)) {
-        cleared.push(this);
-      }
-      return original.call(this);
-    });
-    const first = runtime.nodeOutputs;
+    const clears = spyOnCacheClears();
     for (let i = 0; i < 5; i += 1) {
       executeFlow(runtime, 2);
     }
-    expect(cleared).toHaveLength(0);
-    expect(runtime.nodeOutputs).not.toBe(first);
-    // 5 runs x (node 3 leaves a non-empty cache that node 4 replaces; the next
-    // run's first flow node replaces node 4's) => more than one Map was used.
-    expect(seen.size).toBeGreaterThan(5);
+    expect(clears.count).toBe(0);
+    expect([...runtime.nodeOutputs.keys()]).toEqual([0]); // (this read is the first)
+  });
+});
+
+describe("value cache: a host that holds runtime.nodeOutputs keeps the live cache", () => {
+  it("the Map keeps its identity from the first read on, before or between flows", () => {
+    for (const warmup of [0, 3]) {
+      const runtime = createRuntime(twoSets, {});
+      for (let i = 0; i < warmup; i += 1) {
+        executeFlow(runtime, 2);
+      }
+      const held = runtime.nodeOutputs;
+      const clears = spyOnCacheClears();
+      for (let i = 0; i < 3; i += 1) {
+        executeFlow(runtime, 2);
+        expect(runtime.nodeOutputs).toBe(held);
+        expect(held.get(0)?.get("value")).toEqual({ type: "float", data: [num(runtime, 2)] });
+        expect([...held.keys()]).toEqual([0]);
+      }
+      expect(clears.count).toBeGreaterThan(0);
+      vi.restoreAllMocks();
+    }
   });
 
-  it("an empty cache is left alone (no Map is allocated for flow nodes that read no values)", () => {
-    const graph = {
-      types: TYPES,
-      declarations: [{ op: "event/onStart" }, { op: "flow/sequence" }],
-      nodes: [{ declaration: 0, flows: { out: { node: 1, socket: "in" } } }, { declaration: 1 }]
-    } as unknown as Graph;
-    const runtime = createRuntime(graph, {});
-    const before = runtime.nodeOutputs;
-    executeFlow(runtime, 0);
-    executeFlow(runtime, 0);
-    expect(runtime.nodeOutputs).toBe(before);
-    expect(before.size).toBe(0);
+  it("a Map read inside a host callback, in the middle of a flow, is the one in use", () => {
+    let held: RuntimeGraph["nodeOutputs"] | undefined;
+    const runtime: RuntimeGraph = createRuntime(loop, { nodes: [{}] }, { onPointerSet: () => void (held ??= runtime.nodeOutputs) });
+    executeFlow(runtime, 2);
+    expect(held).toBeInstanceOf(Map);
+    expect(runtime.nodeOutputs).toBe(held);
+  });
+
+  it("a Map the host assigns is used from then on", () => {
+    const runtime = createRuntime(twoSets, {});
+    const own: RuntimeGraph["nodeOutputs"] = new Map();
+    runtime.nodeOutputs = own;
+    executeFlow(runtime, 2);
+    expect(runtime.nodeOutputs).toBe(own);
+    expect([...own.keys()]).toEqual([0]);
+  });
+
+  it("a shallow copy of a runtime works and shares the Map, as a plain property did", () => {
+    const runtime = createRuntime(twoSets, {});
+    const copy = { ...runtime };
+    executeFlow(copy, 2);
+    expect(copy.nodeOutputs).toBe(runtime.nodeOutputs);
+    expect([...runtime.nodeOutputs.keys()]).toEqual([0]);
+    expect(Object.keys(copy)).toContain("nodeOutputs");
   });
 });
