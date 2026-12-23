@@ -2964,6 +2964,7 @@ export function createRuntime(
 // reference (see createRuntime) — every function here is only ever invoked
 // after createRuntime has fully populated it.
 function makeSchedulerEffects(runtime: RuntimeGraph): SchedulerEffects<FlowCont> {
+  const tickIndex: OnTickIndex = { nodes: undefined, nodeCount: 0, ops: [], list: [] };
   return {
     fireFlow(cont) {
       cont();
@@ -2986,13 +2987,62 @@ function makeSchedulerEffects(runtime: RuntimeGraph): SchedulerEffects<FlowCont>
       runtime.variables[variableIndex] = value;
     },
     onTickPhase() {
-      runtime.graph.nodes.forEach((node, index) => {
-        if ((runtime.graph.declarations[node.declaration]?.op ?? "") === "event/onTick") {
-          executeFlow(runtime, index);
-        }
-      });
+      // Activates every event/onTick node in node order. The list is kept
+      // between ticks instead of scanning all nodes every tick (see
+      // onTickNodeList). The loop runs over the list as it was when the
+      // phase began.
+      const list = onTickNodeList(runtime, tickIndex);
+      for (let i = 0; i < list.length; i += 1) {
+        executeFlow(runtime, list[i]);
+      }
     }
   };
+}
+
+// The event/onTick nodes of a graph, remembered between ticks: scanning every
+// node on every tick cost more than running the handlers of a small scene
+// (docs/design/interpreter-ontick-index.md).
+type OnTickIndex = {
+  // the nodes array the list was built from, and its length at that time
+  nodes: GraphNode[] | undefined;
+  nodeCount: number;
+  // `op` of every declaration at that time
+  ops: Array<string | undefined>;
+  list: number[];
+};
+
+// Returns the indices of the event/onTick nodes in ascending order: what the
+// per-tick scan visited. The remembered list is reused only while the `nodes`
+// array, its length, and the number and `op` of the declarations are what
+// they were when it was built; otherwise it is rebuilt, so replacing
+// runtime.graph or its arrays, adding or removing nodes and changing a
+// declaration's op are all followed on the next tick. NOT followed: an edit
+// inside the same `nodes` array that keeps its length, i.e. assigning another
+// node object to a slot or changing a node's `declaration` index in place
+// (seeing those would need the full scan again). The runtime already treats
+// the graph as fixed in this respect: event/receive nodes are indexed once in
+// createRuntime.
+function onTickNodeList(runtime: RuntimeGraph, index: OnTickIndex): number[] {
+  const nodes = runtime.graph.nodes;
+  const declarations = runtime.graph.declarations;
+  let fresh = index.nodes === nodes && index.nodeCount === nodes.length && index.ops.length === declarations.length;
+  for (let i = 0; fresh && i < declarations.length; i += 1) {
+    fresh = declarations[i]?.op === index.ops[i];
+  }
+  if (!fresh) {
+    const list: number[] = [];
+    nodes.forEach((node, nodeIndex) => {
+      if ((declarations[node.declaration]?.op ?? "") === "event/onTick") {
+        list.push(nodeIndex);
+      }
+    });
+    // only remembered once the scan went through (a malformed node throws every tick, as before)
+    index.nodes = nodes;
+    index.nodeCount = nodes.length;
+    index.ops = declarations.map((declaration) => declaration?.op);
+    index.list = list;
+  }
+  return index.list;
 }
 
 // Follows the official protocol from glTF-Test-Assets-Interactivity: run the
