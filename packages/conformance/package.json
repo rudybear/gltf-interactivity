@@ -38,6 +38,7 @@
     "@gltfi/parse-lua": "workspace:*",
     "@gltfi/parse-py": "workspace:*",
     "@gltfi/parse-ts": "workspace:*",
+    "@gltfi/optimize": "workspace:*",
     "@gltfi/runtime": "workspace:*",
     "@gltfi/runtime-cs": "workspace:*",
     "@gltfi/runtime-gd": "workspace:*",

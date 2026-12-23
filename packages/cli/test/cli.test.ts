@@ -152,3 +152,59 @@ describe("gltfi conform", () => {
     expect(stderr).toContain('unknown target "bogus"');
   });
 });
+
+describe("gltfi optimize", () => {
+  const readGraph = (file: string) => {
+    const bytes = fs.readFileSync(file);
+    return JSON.parse(bytes.toString("utf8", 20, 20 + bytes.readUInt32LE(12))).extensions.KHR_interactivity.graphs[0];
+  };
+  // A corpus asset with its test JSON beside it, so the judge runs.
+  const copyAsset = (name: string, dir: string) => {
+    const base = path.basename(name);
+    const root = path.join(workDir, dir);
+    fs.cpSync(path.join(CORPUS_ROOT, name), root, { recursive: true });
+    return path.join(root, "glTF-Binary", `${base}.glb`);
+  };
+
+  it("shrinks the graph in place, passes the judge, keeps the binary chunk, and is idempotent", () => {
+    const glb = copyAsset("flow/sequence", "opt-seq");
+    const before = fs.readFileSync(glb);
+    const nodesBefore = readGraph(glb).nodes.length;
+
+    const dry = runCli(["optimize", glb, "--dry-run"]);
+    expect(dry.status, dry.stdout + dry.stderr).toBe(0);
+    expect(dry.stdout).toContain("dry-run: no changes written");
+    expect(fs.readFileSync(glb).equals(before)).toBe(true);
+
+    const run = runCli(["optimize", glb, "--backup"]);
+    expect(run.status, run.stdout + run.stderr).toBe(0);
+    expect(run.stdout).toContain("graph equivalence: EQUIV");
+    expect(run.stdout).toContain("interpreter judge: old PASS / new PASS");
+    expect(readGraph(glb).nodes.length).toBeLessThan(nodesBefore);
+    expect(fs.readFileSync(`${glb}.bak`).equals(before)).toBe(true);
+    const after = fs.readFileSync(glb);
+    const bin = (b: Buffer) => b.subarray(20 + b.readUInt32LE(12));
+    expect(bin(after).equals(bin(before))).toBe(true);
+
+    const again = runCli(["optimize", glb]);
+    expect(again.status).toBe(0);
+    expect(again.stdout).toContain("nothing to do");
+    expect(fs.readFileSync(glb).equals(after)).toBe(true);
+  });
+
+  it("refuses a graph the importer only approximates: exit 1, GO002, file untouched", () => {
+    const glb = copyAsset("graph/extra_and_unknown_sockets", "opt-refused");
+    const before = fs.readFileSync(glb);
+    const { status, stdout, stderr } = runCli(["optimize", glb]);
+    expect(status).toBe(1);
+    expect(stdout + stderr).toContain("GO002");
+    expect(stdout).toContain("refused, nothing written");
+    expect(fs.readFileSync(glb).equals(before)).toBe(true);
+  });
+
+  it("rejects an unknown pass and a bad limit", () => {
+    const glb = assetGlb("math/add");
+    expect(runCli(["optimize", glb, "--pass", "inline", "--dry-run"])).toMatchObject({ status: 1, stderr: expect.stringContaining('unknown pass "inline"') });
+    expect(runCli(["optimize", glb, "--max-sequence-outputs", "1", "--dry-run"])).toMatchObject({ status: 1, stderr: expect.stringContaining("at least 2") });
+  });
+});

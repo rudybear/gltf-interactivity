@@ -18,6 +18,7 @@
     { "path": "../parse-cs" },
     { "path": "../parse-gd" },
     { "path": "../verify" },
+    { "path": "../optimize" },
     { "path": "../gltf" },
     { "path": "../conformance" },
     { "path": "../runtime" },

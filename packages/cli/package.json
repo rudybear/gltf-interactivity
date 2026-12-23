@@ -23,6 +23,7 @@
     "@gltfi/verify": "workspace:*",
     "@gltfi/gltf": "workspace:*",
     "@gltfi/conformance": "workspace:*",
+    "@gltfi/optimize": "workspace:*",
     "@gltfi/runtime": "workspace:*",
     "@gltfi/kernel": "workspace:*"
   }

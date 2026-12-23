@@ -25,6 +25,7 @@ gltfi decompile <in.glb|in.gltf> [-o out.ts] [--js] [--graph N]
 gltfi compile <in.ts> [-o out.gltf|out.glb] [--merge-into base.glb]
 gltfi extract <in.glb|in.gltf> [-o out] [--lang ts|lua|py|cs|gd] [--graph N] [--force]
 gltfi apply <asset.glb|asset.gltf> <script> [--graph N] [--lang ts|lua|py|cs|gd] [--dry-run] [--backup]
+gltfi optimize <asset.glb|asset.gltf> [--graph N] [--pass a,b] [--max-sequence-outputs N] [--dry-run] [--backup]
 gltfi roundtrip <in.glb|in.gltf> [--graph N]
 gltfi verify-equal <a.gltf|a.glb> <b.gltf|b.glb> [--graph-a N] [--graph-b N]
 ```

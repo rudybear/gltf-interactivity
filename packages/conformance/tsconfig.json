@@ -20,6 +20,7 @@
     { "path": "../parse-cs" },
     { "path": "../parse-gd" },
     { "path": "../verify" },
+    { "path": "../optimize" },
     { "path": "../runtime-lib" },
     { "path": "../runtime-lua" },
     { "path": "../runtime-py" },

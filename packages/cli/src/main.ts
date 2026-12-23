@@ -6,11 +6,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { isDeepStrictEqual } from "node:util";
 import { spawnSync } from "node:child_process";
 import { checkModule, exportGraph, importGraph, type Graph as IrGraph, type IRModule } from "@gltfi/ir";
 import { emitModule, EmitError } from "@gltfi/emit-ts";
 import { compareDeclarations, equivalentGraphs, validateGraph, validateGraphPointers, type VGraph } from "@gltfi/verify";
 import { extensionsNeededByGraph, parseContainer, spliceGraph, writeContainer, writeGlb, type Container, type GltfJson, type SpliceReport } from "@gltfi/gltf";
+import { OPTIMIZER_PASSES, optimizeGraph, type OptimizerPass } from "@gltfi/optimize";
 import { createRuntime, type Graph as RuntimeGraph } from "@gltfi/runtime";
 import { langFromPath, loadLang, LANG_IDS, type LangEmitResult, type LangId } from "./lang.js";
 import {
@@ -36,6 +38,7 @@ Usage:
   gltfi compile <in.ts> [-o out.gltf|out.glb] [--merge-into base.glb]
   gltfi extract <in.glb|in.gltf> [-o out] [--lang ts|lua|py|cs|gd] [--graph N] [--force]
   gltfi apply <asset.glb|asset.gltf> <script> [--graph N] [--lang ts|lua|py|cs|gd] [--dry-run] [--backup]
+  gltfi optimize <asset.glb|asset.gltf> [--graph N] [--pass a,b] [--max-sequence-outputs N] [--dry-run] [--backup]
   gltfi roundtrip <in.glb|in.gltf> [--graph N]
   gltfi verify-equal <a.gltf|a.glb> <b.gltf|b.glb> [--graph-a N] [--graph-b N]
   gltfi conform <interp|compiled|roundtrip> [--filter x]
@@ -46,6 +49,10 @@ after editing it, "gltfi apply asset.glb asset.ts" splices the edited graph
 back in, leaving every byte outside extensions.KHR_interactivity.graphs[N]
 untouched. .cs scripts require \`dotnet\` on PATH (parse-cs's AST harness);
 .py scripts require \`python3\` on PATH.
+
+optimize rewrites a graph into a smaller one with the same behaviour, in place
+and byte-preserving like apply. Nothing else in gltfi optimizes: "apply" of an
+edited script writes the plain form again. Passes: merge-sequences.
 `;
 
 async function cmdDecompile(argv: string[]): Promise<void> {
@@ -405,6 +412,81 @@ async function cmdApply(argv: string[]): Promise<void> {
   }
 }
 
+// gltfi optimize: @gltfi/optimize on one graph of an asset, reported and spliced
+// back the way `apply` does it. Exit code 1 and nothing written when the graph
+// is refused or the judge fails on the result.
+async function cmdOptimize(argv: string[]): Promise<void> {
+  const { positional, flags } = parseArgs(argv, {
+    "--graph": "string",
+    "--pass": "string",
+    "--max-sequence-outputs": "string",
+    "--dry-run": "boolean",
+    "--backup": "boolean"
+  });
+  const assetPath = positional[0];
+  if (!assetPath) fail("optimize: missing <asset>");
+  const graphIndex = flags["--graph"] ? Number(flags["--graph"]) : 0;
+  const passes = flags["--pass"] ? String(flags["--pass"]).split(",") : [...OPTIMIZER_PASSES];
+  const unknown = passes.filter((p) => !(OPTIMIZER_PASSES as readonly string[]).includes(p));
+  if (unknown.length > 0) fail(`optimize: unknown pass "${unknown[0]}" (known: ${OPTIMIZER_PASSES.join(", ")})`);
+  const maxSequenceOutputs = flags["--max-sequence-outputs"] === undefined ? undefined : Number(flags["--max-sequence-outputs"]);
+  if (maxSequenceOutputs !== undefined && (!Number.isInteger(maxSequenceOutputs) || maxSequenceOutputs < 2)) {
+    fail("optimize: --max-sequence-outputs must be an integer of at least 2");
+  }
+
+  const container = parseContainer(new Uint8Array(fs.readFileSync(assetPath)));
+  const graph = extractGraph(container.json, graphIndex) as IrGraph;
+  const result = optimizeGraph(graph, { passes: passes as OptimizerPass[], maxSequenceOutputs });
+  printDiagnostics(result.diagnostics);
+  if (result.refused) {
+    console.log(`optimize: refused, nothing written`);
+    process.exitCode = 1;
+    return;
+  }
+  const lines = result.passes.map((p) => `optimize: ${p.pass}: ${p.nodesRemoved} nodes removed`);
+  if (!result.changed) {
+    lines.push(`nothing to do: ${assetPath} not written`);
+    console.log(lines.join("\n"));
+    return;
+  }
+  lines.push(`nodes: ${graph.nodes.length} -> ${result.graph.nodes.length}`);
+  const equiv = equivalentGraphs(graph as unknown as VGraph, result.graph as unknown as VGraph);
+  lines.push(`graph equivalence: ${equiv.equivalent ? "EQUIV" : `DIVERGED — ${equiv.firstDivergence}`}`);
+
+  let judgeFailed = false;
+  const testPath = findTestJsonSibling(assetPath);
+  if (testPath) {
+    const { interpEngineFromRuntime } = await import("@gltfi/conformance/interp-adapter");
+    const { judgeTest } = await import("@gltfi/conformance/protocol");
+    const testJson = JSON.parse(fs.readFileSync(testPath, "utf8"));
+    const doc = await loadDocument(assetPath);
+    const [oldOk, newOk] = [graph, result.graph].map(
+      (g) => judgeTest(() => interpEngineFromRuntime(createRuntime(g as unknown as RuntimeGraph, doc.json, { binary: doc.binaryChunk })), testJson).ok
+    );
+    judgeFailed = oldOk && !newOk;
+    lines.push(`interpreter judge: old ${oldOk ? "PASS" : "FAIL"} / new ${newOk ? "PASS" : "FAIL"}`);
+  } else {
+    lines.push(`interpreter judge: skipped (no test-Json sibling)`);
+  }
+
+  const { container: written, report } = spliceGraph(container, graphIndex, result.graph);
+  if (!isDeepStrictEqual(extractGraph(written.json, graphIndex), result.graph)) {
+    fail("optimize: the graph does not survive being written as JSON; nothing written");
+  }
+  lines.push(`${report.mode}: extensions.KHR_interactivity.graphs[${graphIndex}] (${report.spanBytesBefore} -> ${report.spanBytesAfter} bytes)`);
+  if (judgeFailed || flags["--dry-run"]) {
+    lines.push(judgeFailed ? `ERROR: nothing written (the optimized graph fails the judge)` : `dry-run: no changes written`);
+    console.log(lines.join("\n"));
+    if (judgeFailed) process.exitCode = 1;
+    return;
+  }
+  const backupPath = `${assetPath}.bak`;
+  if (flags["--backup"]) fs.copyFileSync(assetPath, backupPath);
+  atomicWriteFile(assetPath, writeContainer(written));
+  lines.push(flags["--backup"] ? `wrote ${assetPath} (backup: ${backupPath})` : `wrote ${assetPath}`);
+  console.log(lines.join("\n"));
+}
+
 async function cmdRoundtrip(argv: string[]): Promise<void> {
   const { positional, flags } = parseArgs(argv, { "--graph": "string" });
   const inPath = positional[0];
@@ -540,6 +622,9 @@ async function main() {
         break;
       case "extract":
         await cmdExtract(rest);
+        break;
+      case "optimize":
+        await cmdOptimize(rest);
         break;
       case "apply":
         await cmdApply(rest);

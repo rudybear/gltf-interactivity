@@ -45,6 +45,7 @@ gltfi decompile <in.glb|in.gltf> [-o out.ts] [--js] [--graph N]   # graph -> TS/
 gltfi compile <in.ts> [-o out.gltf|out.glb] [--merge-into base.glb] # TS module -> standalone asset, or merged into base.glb
 gltfi extract <in.glb|in.gltf> [-o out] [--lang ts|lua|py|cs|gd] [--graph N] [--force] # graph -> script in any of the five languages
 gltfi apply <asset> <script> [--graph N] [--lang ts|lua|py|cs|gd] [--dry-run] [--backup] # script -> byte-preserving splice back into asset
+gltfi optimize <asset> [--graph N] [--pass a,b] [--max-sequence-outputs N] [--dry-run] [--backup] # opt-in: smaller graph, same behaviour, in place
 gltfi roundtrip <in.glb|in.gltf> [--graph N]                       # decompile -> compile in memory; equivalentGraphs + interpreter judge verdict
 gltfi verify-equal <a.gltf|glb> <b.gltf|glb> [--graph-a N] [--graph-b N] # equivalentGraphs verdict with first-divergence path
 gltfi conform <interp|compiled|roundtrip> [--filter x]             # thin wrapper spawning the corresponding conf: runner
@@ -110,6 +111,8 @@ See [`examples/README.md`](examples/README.md) for the full index and the same s
 ```bash
 pnpm fuzz                        # 200 graphs, fixed default seed
 pnpm fuzz:static                 # same graphs, on event/onStart and event/onTick: interpreter default vs `staticGraph` mode vs compiled
+pnpm fuzz:optimize               # randomly nested sequences: original vs @gltfi/optimize result (trace, variables, both modes) vs compiled
+pnpm conf:optimized              # both corpora after @gltfi/optimize, on every runner
 node packages/conformance/dist/fuzz.js --seed 42 --count 500
 ```
 
@@ -135,6 +138,7 @@ node packages/conformance/dist/fuzz.js --seed 42 --count 500
 - [docs/design/ir-and-transpiler.md](docs/design/ir-and-transpiler.md) — the IR's design principles and the graph ↔ IR ↔ TypeScript pivot.
 - [docs/design/op-registry.md](docs/design/op-registry.md) — the kernel op registry's shape and conventions.
 - [docs/design/asset-editing.md](docs/design/asset-editing.md) — `gltfi extract`/`gltfi apply`'s byte-preserving splice writer, the id round-trip contract, and the `compile --merge-into` deprecation note.
+- [docs/design/graph-optimizer.md](docs/design/graph-optimizer.md) — `gltfi optimize` / `@gltfi/optimize`: what the opt-in passes rewrite, what they refuse, how the result is checked
 - [docs/design/pointer-string-memo.md](docs/design/pointer-string-memo.md) — what the pointer read/write path memoizes (pure functions of the pointer text only) and why no write verdict is cached.
 - [docs/design/interpreter-value-cache-gc.md](docs/design/interpreter-value-cache-gc.md) — why the interpreter empties its per-flow-node value cache by replacing the Map instead of `clear()` (garbage-collector behaviour), and how a host that holds the Map keeps seeing the live cache.
 - [docs/design/interpreter-cycle-guard.md](docs/design/interpreter-cycle-guard.md) — how the interpreter detects value cycles without building a Set of key strings per flow node, and why that is the same guard.

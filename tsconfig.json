@@ -21,6 +21,7 @@
     { "path": "packages/runtime-cs" },
     { "path": "packages/runtime-gd" },
     { "path": "packages/verify" },
+    { "path": "packages/optimize" },
     { "path": "packages/conformance" },
     { "path": "packages/cli" },
     { "path": "apps/viewer" }

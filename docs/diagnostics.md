@@ -367,6 +367,16 @@ non-TS frontend) — pure structural/type well-formedness over the IR itself.
 | `GIC070` | error | A state-slot index is outside `module.stateSlots`'s range. | Every stateful op (`doN`/`multiGate`/`waitAll`/`throttle`/`for`/`delay`) read/write must resolve to a real declared slot. |
 | `GIC071` | error | A state slot's declared `kind` doesn't match one of the kinds the reading/writing code allows. | E.g. reading a `for`-shaped field (`index`) from a slot declared `kind: "doN"` — the state-slot equivalent of a type mismatch. |
 
+## GO0xx — `@gltfi/optimize` (`gltfi optimize`)
+
+The graph is returned / left as it was in all three cases.
+
+| Code | Severity | Meaning | Notes |
+|---|---|---|---|
+| `GO001` | error | The graph is invalid, so it is not optimized. | The `GV` errors follow. |
+| `GO002` | error | Import can only approximate the graph, so it is not optimized. | The `GI` diagnostics that say what is approximated follow. |
+| `GO003` | error | The optimizer's check of its own result failed. | A bug in a pass; please report it with the asset. |
+
 ## GV0xx — `@gltfi/verify` validateGraph (structural graph checks)
 
 All **error** severity — `validateGraph` checks the structural invariants a
@@ -450,7 +460,7 @@ engine ports' own equivalent test files.
 ## Regenerating this table
 
 ```sh
-grep -rn -oE '"(GI|GIC|GV|GL|GP|GC|GG)[0-9]+"' packages/*/src/*.ts | sort -u
+grep -rn -oE '"(GI|GIC|GV|GL|GP|GC|GG|GO)[0-9]+"' packages/*/src/*.ts | sort -u
 ```
 
 Cross-check severities against each producing module's own emission helper

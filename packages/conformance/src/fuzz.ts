@@ -34,6 +34,8 @@
 //    evaluated.
 //  - `--static-graph` (`pnpm fuzz:static`) checks the interpreter's
 //    `staticGraph` option on the same graphs: see runStaticGraphCase.
+//  - `--optimize` (`pnpm fuzz:optimize`) checks @gltfi/optimize on the same
+//    graphs with their sequence split into nested ones: see runOptimizeCase.
 import fs from "node:fs";
 import path from "node:path";
 import * as esbuild from "esbuild";
@@ -41,6 +43,7 @@ import { getOpSpec, validateGraphObject, type Value } from "@gltfi/kernel";
 import { createRuntime, executeFlow, advanceTime, type Graph, type GraphNode, type NodeValue } from "@gltfi/runtime";
 import { importGraph, checkModule, type Graph as IrGraph } from "@gltfi/ir";
 import { emitModule, EmitError } from "@gltfi/emit-ts";
+import { optimizeGraph } from "@gltfi/optimize";
 import type { EngineFactory } from "@gltfi/runtime-lib";
 
 // ---------------------------------------------------------------------------
@@ -662,11 +665,99 @@ async function runStaticGraphCase(generated: Graph): Promise<string | null> {
   return null;
 }
 
+// `--optimize`: optimizing must not change which nodes run, in which order, or
+// any variable, in either graph mode of the interpreter; and the optimized
+// graph must still agree with the compiled engine. `rng` is separate from the
+// generator's, so the graphs are those of the other modes.
+let optimizedNodesRemoved = 0;
+
+async function runOptimizeCase(generated: Graph, rng: Rng): Promise<string | null> {
+  const graph = nestSequences(generated, rng);
+  const result = optimizeGraph(graph as unknown as IrGraph);
+  if (result.refused) {
+    return `refused: ${JSON.stringify(result.diagnostics)}`;
+  }
+  const optimized = result.graph as unknown as Graph;
+  optimizedNodesRemoved += graph.nodes.length - optimized.nodes.length;
+  if (optimizeGraph(result.graph).changed) {
+    return "optimizing the optimized graph changes it again";
+  }
+  const isSequence = (g: Graph, id: number) => id >= 0 && g.declarations[g.nodes[id].declaration].op === "flow/sequence";
+  // a trace entry is a node index or, for an event of a node, -1000 * kind - index
+  const renamed = (id: number) => (id >= 0 ? result.nodeMap[id] : -1000 * Math.floor(-id / 1000) - result.nodeMap[-id % 1000]);
+  let last: Value[] = [];
+  for (const staticGraph of [false, true]) {
+    const traceBefore: number[] = [];
+    const traceAfter: number[] = [];
+    const before = runInterpreter(graph, { trace: traceBefore, staticGraph });
+    last = runInterpreter(optimized, { trace: traceAfter, staticGraph });
+    const wanted = traceBefore.filter((id) => !isSequence(graph, id)).map(renamed);
+    if (wanted.join() !== traceAfter.filter((id) => !isSequence(optimized, id)).join()) {
+      return "the optimized graph runs other nodes, or in another order";
+    }
+    const at = before.findIndex((v, i) => v.type !== last[i].type || !v.data.every((x, k) => Object.is(x, last[i].data[k])));
+    if (at >= 0) {
+      return `variable ${at} differs after optimizing: ${before[at].data} vs ${last[at].data}`;
+    }
+  }
+  return diffValues(last, await runCompiled(optimized));
+}
+
+// Rewrites every flow/sequence of `graph` as a random tree of sequences over the
+// same outputs in the same order: sequences of one output, more than ten
+// outputs, sockets named by numbers with and without padding or by letters, and
+// now and then an inner sequence that is entered a second time or has no outputs.
+function nestSequences(graph: Graph, rng: Rng): Graph {
+  const nodes: GraphNode[] = graph.nodes.map((node) => ({ ...node }));
+  const seqDecl = graph.declarations.findIndex((d) => d.op === "flow/sequence");
+  type Flow = { node: number; socket: string };
+  const named = (flows: Flow[]): Record<string, Flow> => {
+    const width = String(Math.max(flows.length - 1, 0)).length + randInt(rng, 0, 1);
+    const letters = rng() < 0.3 && flows.length <= 26;
+    return Object.fromEntries(flows.map((f, i) => [letters ? String.fromCharCode(97 + i) : String(i).padStart(width, "0"), f]));
+  };
+  const push = (flows: Flow[]): Flow => ({ node: nodes.push({ declaration: seqDecl, ...(flows.length > 0 ? { flows: named(flows) } : {}) }) - 1, socket: "in" });
+  const split = (flows: Flow[], depth: number): Flow[] => {
+    if (depth === 0 || flows.length === 0) {
+      return flows;
+    }
+    const out: Flow[] = [];
+    for (let i = 0; i < flows.length; ) {
+      const take = randInt(rng, 1, flows.length - i);
+      const part = flows.slice(i, i + take);
+      i += take;
+      if (rng() < 0.6) {
+        const inner = push(split(part, depth - 1));
+        out.push(inner);
+        if (rng() < 0.15) out.push({ ...inner });
+      } else {
+        out.push(...part);
+      }
+      if (rng() < 0.1) out.push(push([]));
+    }
+    return out;
+  };
+  if (seqDecl >= 0) {
+    graph.nodes.forEach((node, i) => {
+      if (node.declaration === seqDecl) {
+        const flows = node.flows ?? {};
+        nodes[i].flows = named(split(Object.keys(flows).sort().map((k) => flows[k]), 3));
+      }
+    });
+  }
+  const nested = { ...graph, nodes: topoOrderNodes(nodes) } as Graph;
+  const validation = validateGraphObject(nested);
+  if (!validation.ok) {
+    throw new Error(`fuzz: nestSequences produced an invalid graph: ${JSON.stringify(validation.diagnostics.filter((d) => d.severity === "error").slice(0, 3))}`);
+  }
+  return nested;
+}
+
 // ---------------------------------------------------------------------------
 // CLI entry point
 // ---------------------------------------------------------------------------
 
-function parseArgs(argv: string[]): { seed: number; count: number; staticGraph: boolean } {
+function parseArgs(argv: string[]): { seed: number; count: number; staticGraph: boolean; optimize: boolean } {
   let seed = 1234567;
   let count = 200;
   for (let i = 0; i < argv.length; i += 1) {
@@ -678,7 +769,7 @@ function parseArgs(argv: string[]): { seed: number; count: number; staticGraph: 
       i += 1;
     }
   }
-  return { seed, count, staticGraph: argv.includes("--static-graph") };
+  return { seed, count, staticGraph: argv.includes("--static-graph"), optimize: argv.includes("--optimize") };
 }
 
 const FAILURES_DIR = path.resolve(import.meta.dirname, "../../../fuzz-failures");
@@ -692,14 +783,19 @@ function writeFailure(index: number, seed: number, graph: Graph, reason: string)
 
 async function main() {
   assertRegistrySafe();
-  const { seed, count, staticGraph } = parseArgs(process.argv.slice(2));
+  const { seed, count, staticGraph, optimize } = parseArgs(process.argv.slice(2));
   const rng = mulberry32(seed);
+  const nestRng = mulberry32(seed ^ 0x5eed);
   let failures = 0;
 
   for (let i = 0; i < count; i += 1) {
     const { graph } = generateGraph(rng);
     try {
-      const mismatch = staticGraph ? await runStaticGraphCase(graph) : diffValues(runInterpreter(graph), await runCompiled(graph));
+      const mismatch = staticGraph
+        ? await runStaticGraphCase(graph)
+        : optimize
+          ? await runOptimizeCase(graph, nestRng)
+          : diffValues(runInterpreter(graph), await runCompiled(graph));
       if (mismatch) {
         failures += 1;
         const filePath = writeFailure(i, seed, graph, mismatch);
@@ -715,6 +811,12 @@ async function main() {
 
   if (staticGraph) {
     console.log(`static graph mode vs default: ${2 * count} runs; ${notComparedWithCompiled} of them not compared with the compiled engine (loop past the interpreter's iteration cap).`);
+  }
+  if (optimize) {
+    console.log(`optimized vs original: ${optimizedNodesRemoved} nodes removed in total.`);
+    if (optimizedNodesRemoved === 0) {
+      failures += 1;
+    }
   }
   console.log(`${count} graphs fuzzed (seed=${seed}), ${count - failures} passed, ${failures} failed.`);
   if (failures > 0) {

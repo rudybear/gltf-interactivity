@@ -81,6 +81,9 @@ importers:
       '@gltfi/kernel':
         specifier: workspace:*
         version: link:../kernel
+      '@gltfi/optimize':
+        specifier: workspace:*
+        version: link:../optimize
       '@gltfi/parse-cs':
         specifier: workspace:*
         version: link:../parse-cs
@@ -129,6 +132,9 @@ importers:
       '@gltfi/kernel':
         specifier: workspace:*
         version: link:../kernel
+      '@gltfi/optimize':
+        specifier: workspace:*
+        version: link:../optimize
       '@gltfi/parse-cs':
         specifier: workspace:*
         version: link:../parse-cs
@@ -235,6 +241,19 @@ importers:
         version: link:../runtime
 
   packages/kernel: {}
+
+  packages/optimize:
+    dependencies:
+      '@gltfi/ir':
+        specifier: workspace:*
+        version: link:../ir
+      '@gltfi/verify':
+        specifier: workspace:*
+        version: link:../verify
+    devDependencies:
+      '@gltfi/runtime':
+        specifier: workspace:*
+        version: link:../runtime
 
   packages/parse-cs:
     dependencies:
